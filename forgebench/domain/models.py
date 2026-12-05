@@ -311,6 +311,7 @@ class TaskContract(BaseModel):
 
 
 class TestCaseOutcome(BaseModel):
+    __test__ = False
     model_config = ConfigDict(extra="forbid")
 
     node_id: str

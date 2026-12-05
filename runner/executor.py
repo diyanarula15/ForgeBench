@@ -13,8 +13,8 @@ import sys
 import tempfile
 import time
 import uuid
-import xml.etree.ElementTree as ET
 from collections.abc import Callable
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Literal
 
@@ -88,75 +88,133 @@ def _make_preexec_limits(limits: ResourceLimits) -> Callable[[], None]:
     return _apply
 
 
-def parse_junit_xml(xml_path: Path) -> list[TestCaseOutcome]:
-    """Parse pytest JUnit XML into structured normalized test outcomes."""
-    if not xml_path.is_file():
-        return []
-    try:
-        tree = ET.parse(xml_path)
-    except ET.ParseError:
-        return []
+class _JUnitParser(HTMLParser):
+    """Entity-safe JUnit XML tag parser without DTD or external entity expansion."""
 
-    root = tree.getroot()
-    outcomes: list[TestCaseOutcome] = []
-    for case in root.iter("testcase"):
-        classname = case.attrib.get("classname", "").strip()
-        name = case.attrib.get("name", "").strip()
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.outcomes: list[TestCaseOutcome] = []
+        self._case_attrs: dict[str, str] | None = None
+        self._child_tag: str | None = None
+        self._child_attrs: dict[str, str] = {}
+        self._child_text: list[str] = []
+        self._status_tag: str | None = None
+        self._status_attrs: dict[str, str] = {}
+        self._status_text: str = ""
+
+    def _begin_case(self, attrs: list[tuple[str, str | None]]) -> None:
+        self._case_attrs = {k.lower(): (v or "") for k, v in attrs}
+        self._status_tag = None
+        self._status_attrs = {}
+        self._status_text = ""
+
+    def _finish_case(self) -> None:
+        if self._case_attrs is None:
+            return
+        classname = self._case_attrs.get("classname", "").strip()
+        name = self._case_attrs.get("name", "").strip()
         node_id = f"{classname}::{name}" if classname else name
-        duration = float(case.attrib.get("time", "0.0") or 0.0)
+        try:
+            duration = max(0.0, float(self._case_attrs.get("time", "0.0") or 0.0))
+        except ValueError:
+            duration = 0.0
 
-        failure = case.find("failure")
-        error = case.find("error")
-        skipped = case.find("skipped")
-
-        if failure is not None:
-            msg = ((failure.attrib.get("message") or "") + "\n" + (failure.text or "")).strip()
-            kind = _classify_failure_kind(msg)
-            outcomes.append(
+        if self._status_tag == "failure":
+            msg = ((self._status_attrs.get("message") or "") + "\n" + self._status_text).strip()
+            self.outcomes.append(
                 TestCaseOutcome(
                     node_id=node_id,
                     outcome="failed",
-                    duration_seconds=max(0.0, duration),
-                    failure_kind=kind,
+                    duration_seconds=duration,
+                    failure_kind=_classify_failure_kind(msg),
                     message=redact_text(msg[:1200]),
                 )
             )
-        elif error is not None:
-            msg = ((error.attrib.get("message") or "") + "\n" + (error.text or "")).strip()
-            kind = _classify_failure_kind(msg, is_error=True)
-            outcomes.append(
+        elif self._status_tag == "error":
+            msg = ((self._status_attrs.get("message") or "") + "\n" + self._status_text).strip()
+            self.outcomes.append(
                 TestCaseOutcome(
                     node_id=node_id,
                     outcome="error",
-                    duration_seconds=max(0.0, duration),
-                    failure_kind=kind,
+                    duration_seconds=duration,
+                    failure_kind=_classify_failure_kind(msg, is_error=True),
                     message=redact_text(msg[:1200]),
                 )
             )
-        elif skipped is not None:
-            skip_type = skipped.attrib.get("type", "").lower()
-            outcome_label: str = "xfail" if "xfail" in skip_type else "skipped"
-            msg = (skipped.attrib.get("message") or skipped.text or "").strip()
-            outcomes.append(
+        elif self._status_tag == "skipped":
+            skip_type = self._status_attrs.get("type", "").lower()
+            msg = (self._status_attrs.get("message") or self._status_text).strip()
+            self.outcomes.append(
                 TestCaseOutcome(
                     node_id=node_id,
-                    outcome="xfail" if outcome_label == "xfail" else "skipped",
-                    duration_seconds=max(0.0, duration),
+                    outcome="xfail" if "xfail" in skip_type else "skipped",
+                    duration_seconds=duration,
                     failure_kind="none",
                     message=redact_text(msg[:500]),
                 )
             )
         else:
-            outcomes.append(
+            self.outcomes.append(
                 TestCaseOutcome(
                     node_id=node_id,
                     outcome="passed",
-                    duration_seconds=max(0.0, duration),
+                    duration_seconds=duration,
                     failure_kind="none",
                 )
             )
-    outcomes.sort(key=lambda item: item.node_id)
-    return outcomes
+        self._case_attrs = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        lower = tag.lower()
+        if lower == "testcase":
+            self._begin_case(attrs)
+        elif self._case_attrs is not None and lower in ("failure", "error", "skipped"):
+            self._child_tag = lower
+            self._child_attrs = {k.lower(): (v or "") for k, v in attrs}
+            self._child_text = []
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        lower = tag.lower()
+        if lower == "testcase":
+            self._begin_case(attrs)
+            self._finish_case()
+        elif self._case_attrs is not None and lower in ("failure", "error", "skipped"):
+            if self._status_tag is None:
+                self._status_tag = lower
+                self._status_attrs = {k.lower(): (v or "") for k, v in attrs}
+                self._status_text = ""
+
+    def handle_data(self, data: str) -> None:
+        if self._child_tag is not None:
+            self._child_text.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        lower = tag.lower()
+        if lower == self._child_tag:
+            if self._status_tag is None:
+                self._status_tag = lower
+                self._status_attrs = dict(self._child_attrs)
+                self._status_text = "".join(self._child_text)
+            self._child_tag = None
+            self._child_attrs = {}
+            self._child_text = []
+        elif lower == "testcase":
+            self._finish_case()
+
+
+def parse_junit_xml(xml_path: Path) -> list[TestCaseOutcome]:
+    """Parse pytest JUnit XML into structured normalized test outcomes."""
+    if not xml_path.is_file():
+        return []
+    raw_xml = xml_path.read_text(encoding="utf-8", errors="replace")
+    upper_head = raw_xml[:4096].upper()
+    if "<!DOCTYPE" in upper_head or "<!ENTITY" in upper_head:
+        return []
+    parser = _JUnitParser()
+    parser.feed(raw_xml)
+    parser.close()
+    parser.outcomes.sort(key=lambda item: item.node_id)
+    return parser.outcomes
 
 
 def _classify_failure_kind(

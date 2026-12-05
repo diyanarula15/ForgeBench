@@ -1,0 +1,8 @@
+name: E2 Clean-Code Discrimination (QF01-QF20 Audited Pack)
+kind: E2
+seed: 42
+repos:
+  - shop_api
+  - textkit
+tasks_per_repo: 1
+notes: Measure precision, recall, F1, and negative-control FPR on QF01-QF20 vs size-only baseline.

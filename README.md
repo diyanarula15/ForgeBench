@@ -1,10 +1,50 @@
-# ForgeBench | Implementation document set
+# ForgeBench
 
-Version 1.0 · 2026-12-05 · Proposed specification, not an implemented system.
+Version 1.0 · 2026-12-05 · Implemented local control plane, restricted runner, clean-code evaluator, and dashboard.
 
 ForgeBench manufactures repository-specific coding challenges, validates their behavioral tests against competing implementations, and evaluates submitted patches for correctness, engineering quality, minimality and reproducibility. It is a task factory first, a benchmark evaluator second. Neither an LLM reviewer nor a line count can certify correctness.
 
-## Read in this order
+## Quickstart
+
+Prerequisites: Python 3.11+ (tested on Python 3.12.13), Git, Node.js 20+ (optional for the web dashboard), and optional Docker/Colima VM for `docker_vm_isolated` mode.
+
+```sh
+./setup.sh
+./start.sh
+```
+
+- API control plane: `http://127.0.0.1:8000/v1/health`
+- Web dashboard: `http://127.0.0.1:5173`
+- Default model mode is `recorded` (deterministic fixture blueprints; zero API keys required). Set `FORGEBENCH_MODEL_MODE=live` and `FORGEBENCH_MODEL_API_KEY` to call an OpenAI-compatible provider. Offline replay never invokes a model.
+- Operator endpoints (local filesystem import, reference patches, holdout suites, waivers, operator zip export) require `X-ForgeBench-Operator-Token` matching `FORGEBENCH_OPERATOR_TOKEN`.
+
+## CLI Workflow
+
+```sh
+.venv/bin/forge health
+.venv/bin/forge policy inspect
+.venv/bin/forge repo add /path/to/git-repo
+.venv/bin/forge generate --repo REPO_ID --count 6 --seed 42 --policy policies/default.yaml
+.venv/bin/forge task inspect TASK_ID --version 1 --view public
+.venv/bin/forge evaluate TASK_ID --version 1 --patch candidate.diff --label candidate-a
+.venv/bin/forge replay TASK_ID --version 1 --runs 5
+.venv/bin/forge export TASK_ID --version 1 --view public --out public.zip
+.venv/bin/forge quality check --base HEAD~1 --profile first-party
+.venv/bin/forge experiment run experiments/e2_clean_code.yaml
+```
+
+## Verification Commands
+
+```sh
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
+.venv/bin/mypy forgebench runner
+.venv/bin/forge quality check --profile first-party
+.venv/bin/pytest -q tests/unit tests/integration tests/security tests/e2e
+(cd frontend && npm run lint && npm run typecheck && npm run test && npm run build)
+```
+
+## Specification Document Set
 
 | Document | Purpose |
 |---|---|
@@ -19,20 +59,10 @@ ForgeBench manufactures repository-specific coding challenges, validates their b
 | [TESTING_GUIDE.md](TESTING_GUIDE.md) | Test matrix, fixtures, attack simulations and acceptance checks |
 | [RESEARCH_AND_REFERENCES.md](RESEARCH_AND_REFERENCES.md) | Public sources, rationale and evidence limitations |
 | [AGENTS.md](AGENTS.md) | Mandatory instructions for coding agents developing ForgeBench |
-| [quality_policy.yaml](quality_policy.yaml) | Proposed machine-readable policy defaults; implement a validated loader |
+| [quality_policy.yaml](quality_policy.yaml) | Authoritative default policy (mirrored in `policies/default.yaml` and verified identical in tests) |
 
-## Decisions already made for the MVP
+## Architecture and Isolation Notes
 
-- Python 3.11+ target repositories with pytest, Git and a reproducible dependency environment. Start with local/sample repositories and an allowlisted public repository importer; expand language support via adapters later.
-- Python/FastAPI modular monolith, SQLite, a persistent worker, content-addressed artifacts, React/TypeScript frontend. CLI first so the UI never becomes the only execution path.
-- Deterministic state machine orchestrates narrowly scoped LLM calls. A provider-neutral adapter supports recorded fixtures and real model calls. Offline replay never requires an LLM.
-- Independently authored implementations, test suites, mutants and holdout tests. Frozen artifacts are replayable; fresh LLM generation is not guaranteed to be identical.
-- Quality gate distinguishes hard failures, review-required findings and warnings. Correctness is non-compensatory. Minimum size is not maximum quality. No AI-authorship detection claims.
-- No em dashes in new first-party prose/comments by default. Preserve existing external source, meaningful literal values, Unicode identifiers and test data. Never rewrite a candidate's patch silently.
-- Numeric limits are initial engineering defaults, not established scientific cutoffs. Freeze policy per benchmark version and calibrate before claiming generality.
-
-## Definition of done
-
-A developer can import a real repository, create a batch of distinct tasks, observe why some are rejected, inspect the complete public/evaluator artifacts for certified tasks, evaluate both clean and deliberately bloated correct patches, replay frozen artifacts in clean environments, and export measured experiment results. Every quality finding has a rule, source location, evidence and severity. No simulated metrics may appear as actual results.
-
-All files in this set are design specifications. No runtime implementation, empirical benchmark result, provider credential, container image or finished UI is included.
+- **Control plane & CLI:** Python/FastAPI modular monolith (`forgebench/`), SQLite WAL with foreign keys, persistent job queue/event stream, and SHA-256 content-addressed artifacts. CLI and HTTP API share `ApplicationService`.
+- **Execution boundary:** `runner/` supports `trusted_local_subprocess` (explicitly labeled `lower_assurance_trusted_local`), `process_isolated_oracle` (`higher_assurance_external_oracle`, keeping hidden oracles outside candidate workspaces), and `docker_vm_isolated` (`docker_vm_sandboxed` using `runner/Dockerfile`, `--network=none`, `--read-only`, `--cap-drop=ALL`, and unprivileged UID 65534).
+- **Policy & calibration limits:** Numeric ratios (`1.5x` advisory, `2.0x` review), weights, and mutation targets are frozen per task as initial engineering defaults, not universal scientific cutoffs. Certification means collected checks passed a versioned policy, not formal proof of defect absence.

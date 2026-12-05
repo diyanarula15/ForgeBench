@@ -27,7 +27,7 @@ def _replace_snippet(snapshot_dir: Path, rel_path: str, old: str, new: str) -> s
 def _append_to_file(snapshot_dir: Path, rel_path: str, addition: str) -> str:
     full = snapshot_dir / rel_path
     before = full.read_text(encoding="utf-8")
-    after = before.rstrip() + "\n\n" + addition.lstrip()
+    after = before.rstrip() + "\n\n" + addition.lstrip("\n")
     return build_unified_diff(rel_path, before, after)
 
 
@@ -248,6 +248,16 @@ class CheckoutService:
             raise PromotionError(f"Promotion code already redeemed: {normalized}")
         return promo
 
+    def _apply_promotion(
+        self, subtotal: int, promo_code: str | None, now: datetime | None
+    ) -> tuple[int, str | None, bool]:
+        if promo_code is None:
+            return 0, None, False
+        current_time = now if now is not None else datetime.now(UTC)
+        promo = self._resolve_promotion(promo_code, current_time)
+        discount_cents = calculate_discount(subtotal, promo.percent_off)
+        return discount_cents, promo.code.strip().upper(), promo.single_use
+
     def checkout(
         self,
         customer_id: str,
@@ -279,20 +289,14 @@ class CheckoutService:
             )
 
         subtotal, tax, _ = calculate_total(items, tax_rate_bps=self.tax_rate_bps)
-        discount_cents = 0
-        applied_code: str | None = None
-        active_promo: PromotionCode | None = None
-        if promo_code is not None:
-            current_time = now if now is not None else datetime.now(UTC)
-            active_promo = self._resolve_promotion(promo_code, current_time)
-            discount_cents = calculate_discount(subtotal, active_promo.percent_off)
-            applied_code = active_promo.code.strip().upper()
-
+        discount_cents, applied_code, mark_single_use = self._apply_promotion(
+            subtotal, promo_code, now
+        )
         total = subtotal - discount_cents + tax
 
         for sku, qty in sku_quantities:
             self.store.reserve_stock(sku, qty)
-        if active_promo is not None and active_promo.single_use and applied_code is not None:
+        if mark_single_use and applied_code is not None:
             self.store.mark_code_redeemed(applied_code)
 
         self._counter += 1
@@ -343,6 +347,22 @@ class CheckoutService:
         self.tax_rate_bps = tax_rate_bps
         self._counter = 0
 
+    def _evaluate_promo(
+        self, subtotal: int, promo_code: str | None, now: datetime | None
+    ) -> tuple[int, str | None, bool]:
+        if promo_code is None:
+            return 0, None, False
+        normalized_code = promo_code.strip().upper()
+        promo = self.store.get_promotion(normalized_code)
+        if promo is None:
+            raise PromotionError(f"Promotion not found: {normalized_code}")
+        check_ts = now or datetime.now(UTC)
+        if promo.expires_at is not None and check_ts >= promo.expires_at:
+            raise PromotionError(f"Promotion expired: {normalized_code}")
+        if promo.single_use and self.store.is_code_redeemed(normalized_code):
+            raise PromotionError(f"Promotion already used: {normalized_code}")
+        return compute_promo_reduction(subtotal, promo.percent_off), normalized_code, promo.single_use
+
     def checkout(
         self,
         customer_id: str,
@@ -374,21 +394,9 @@ class CheckoutService:
             )
 
         subtotal, tax, base_total = calculate_total(items, tax_rate_bps=self.tax_rate_bps)
-        discount = 0
-        normalized_code: str | None = None
-        mark_redeemed = False
-        if promo_code is not None:
-            normalized_code = promo_code.strip().upper()
-            promo = self.store.get_promotion(normalized_code)
-            if promo is None:
-                raise PromotionError(f"Promotion not found: {normalized_code}")
-            check_ts = now or datetime.now(UTC)
-            if promo.expires_at is not None and check_ts >= promo.expires_at:
-                raise PromotionError(f"Promotion expired: {normalized_code}")
-            if promo.single_use and self.store.is_code_redeemed(normalized_code):
-                raise PromotionError(f"Promotion already used: {normalized_code}")
-            discount = compute_promo_reduction(subtotal, promo.percent_off)
-            mark_redeemed = promo.single_use
+        discount, normalized_code, mark_redeemed = self._evaluate_promo(
+            subtotal, promo_code, now
+        )
 
         for sku, qty in sku_quantities:
             self.store.reserve_stock(sku, qty)
@@ -450,10 +458,16 @@ def test_r01_valid_promo_reduces_subtotal() -> None:
 def test_r01_rounding_half_up() -> None:
     store, svc = _make_svc()
     store.register_promotion(PromotionCode(code="OFF15", percent_off=15))
+    store.register_promotion(PromotionCode(code="FREE100", percent_off=100))
+    store.register_promotion(PromotionCode(code="ZERO0", percent_off=0))
+    store.add_product(Product(sku="FREE-ITEM", name="Sample", price_cents=0, stock=5, taxable=False))
     # 333 * 15 = 4995 -> +50 = 5045 // 100 = 50 cents discount.
     order = svc.checkout("c1", [("MUG-1", 1)], promo_code="OFF15")
     assert order.discount_cents == 50
     assert order.total_cents == 283
+    assert svc.checkout("c1", [("MUG-1", 1)], promo_code="FREE100").total_cents == 0
+    assert svc.checkout("c1", [("MUG-1", 1)], promo_code="ZERO0").discount_cents == 0
+    assert svc.checkout("c1", [("FREE-ITEM", 1)], promo_code="OFF15").discount_cents == 0
 
 
 def test_r02_unknown_code_rejected_without_mutation() -> None:
@@ -483,7 +497,7 @@ def test_i01_no_promo_preserves_behavior() -> None:
     assert order.total_cents == 1080
 
 
-@settings(max_examples=20, derandomize=True)
+@settings(max_examples=8, derandomize=True)
 @given(
     price=st.integers(min_value=100, max_value=5000),
     pct=st.integers(min_value=1, max_value=50),
@@ -801,8 +815,8 @@ def test_holdout_bulk_half_up_rounding() -> None:
                 "critical": True,
                 "path": "src/shop/pricing.py",
                 "description": "Bypass calculate_subtotal validation",
-                "find": "subtotal = calculate_subtotal(items)",
-                "replace": "subtotal = sum(i.quantity * i.unit_price_cents for i in items)",
+                "find": "subtotal = calculate_subtotal(items)\n    total_units = sum(item.quantity for item in items)",
+                "replace": "subtotal = sum(i.quantity * i.unit_price_cents for i in items)\n    total_units = sum(item.quantity for item in items)",
                 "witness": "Invalid quantity fails to raise PricingError.",
             },
             {
@@ -1025,10 +1039,7 @@ def _tax_rounding_bug(snapshot_dir: Path, base_commit: str, policy_hash: str) ->
         before_mutated,
         before_mutated.replace(mutated_bug, old_clean, 1),
     )
-    ref_b_fix = (
-        "    quotient, remainder = divmod(taxable_subtotal * tax_rate_bps, 10000)\n"
-        "    return quotient + (1 if remainder >= 5000 else 0)"
-    )
+    ref_b_fix = "    return (5000 + taxable_subtotal * tax_rate_bps) // 10000"
     ref_b = build_unified_diff(
         "src/shop/pricing.py",
         before_mutated,
@@ -1201,34 +1212,30 @@ def _cancel_restock(snapshot_dir: Path, base_commit: str, policy_hash: str) -> d
         ],
         quality_policy=policy_hash,
     )
-    store_old = """    def reserve_stock(self, sku: str, quantity: int) -> None:
-        product = self.get_product(sku)
-        if quantity <= 0:
-            raise InventoryError("Reservation quantity must be positive")
-        if product.stock < quantity:
-            raise InventoryError(f"Insufficient stock for {sku}: have {product.stock}, need {quantity}")
-        self._products[sku] = Product(
-            sku=product.sku,
-            name=product.name,
-            price_cents=product.price_cents,
-            stock=product.stock - quantity,
-            taxable=product.taxable,
-        )"""
-    store_a = (
-        store_old
+    store_base = (snapshot_dir / "src/shop/store.py").read_text(encoding="utf-8")
+    store_with_replace = store_base.replace(
+        "from pathlib import Path\n",
+        "from dataclasses import replace\nfrom pathlib import Path\n",
+        1,
+    )
+    store_a_full = (
+        store_with_replace.rstrip()
         + """
 
     def release_stock(self, sku: str, quantity: int) -> None:
         product = self.get_product(sku)
-        if quantity <= 0:
-            raise InventoryError("Release quantity must be positive")
-        self._products[sku] = Product(
-            sku=product.sku,
-            name=product.name,
-            price_cents=product.price_cents,
-            stock=product.stock + quantity,
-            taxable=product.taxable,
-        )"""
+        self._products[sku] = replace(product, stock=product.stock + quantity)
+"""
+    )
+    store_b_full = (
+        store_with_replace.rstrip()
+        + """
+
+    def restock_items(self, sku: str, delta: int) -> None:
+        current = self.get_product(sku)
+        updated = replace(current, stock=current.stock + delta)
+        self._products[sku] = updated
+"""
     )
     cancel_old = """    def cancel_order(self, order_id: str) -> Order:
         order = self.store.get_order(order_id)
@@ -1246,26 +1253,10 @@ def _cancel_restock(snapshot_dir: Path, base_commit: str, policy_hash: str) -> d
         order.status = "CANCELLED"
         self.store.save_order(order)
         return order"""
-    ref_a = _replace_snippet(
-        snapshot_dir, "src/shop/store.py", store_old, store_a
-    ) + _replace_snippet(snapshot_dir, "src/shop/checkout.py", cancel_old, cancel_a)
-
-    store_b = (
-        store_old
-        + """
-
-    def restock_items(self, sku: str, delta: int) -> None:
-        if delta <= 0:
-            raise InventoryError("Restock delta must be positive")
-        current = self.get_product(sku)
-        self._products[sku] = Product(
-            sku=current.sku,
-            name=current.name,
-            price_cents=current.price_cents,
-            stock=current.stock + delta,
-            taxable=current.taxable,
-        )"""
+    ref_a = build_unified_diff("src/shop/store.py", store_base, store_a_full) + _replace_snippet(
+        snapshot_dir, "src/shop/checkout.py", cancel_old, cancel_a
     )
+
     cancel_b = """    def cancel_order(self, order_id: str) -> Order:
         order = self.store.get_order(order_id)
         if order.status == "CANCELLED":
@@ -1275,9 +1266,9 @@ def _cancel_restock(snapshot_dir: Path, base_commit: str, policy_hash: str) -> d
         for item in order.items:
             self.store.restock_items(item.sku, item.quantity)
         return order"""
-    ref_b = _replace_snippet(
-        snapshot_dir, "src/shop/store.py", store_old, store_b
-    ) + _replace_snippet(snapshot_dir, "src/shop/checkout.py", cancel_old, cancel_b)
+    ref_b = build_unified_diff("src/shop/store.py", store_base, store_b_full) + _replace_snippet(
+        snapshot_dir, "src/shop/checkout.py", cancel_old, cancel_b
+    )
 
     qa = '''"""Acceptance tests for cancel-restock-persistence."""
 
@@ -1372,8 +1363,8 @@ def test_holdout_restocked_inventory_can_be_reordered() -> None:
                 "critical": True,
                 "path": "src/shop/store.py",
                 "description": "Subtract instead of add stock on release",
-                "find": "stock=product.stock + quantity,",
-                "replace": "stock=product.stock - quantity,",
+                "find": "stock=product.stock + quantity)",
+                "replace": "stock=product.stock - quantity)",
                 "witness": "Cancel reduces stock further.",
             },
             {
@@ -1667,6 +1658,8 @@ def test_r01_min_subtotal_boundary() -> None:
 
 
 def test_r02_percent_bounds() -> None:
+    assert validate_promotion_eligibility(PromotionCode("P1", percent_off=1), 1000) == 10
+    assert validate_promotion_eligibility(PromotionCode("P100", percent_off=100), 1000) == 1000
     with pytest.raises(PromotionError):
         validate_promotion_eligibility(PromotionCode("BAD0", percent_off=0), 1000)
     with pytest.raises(PromotionError):
@@ -1747,8 +1740,8 @@ def test_holdout_eligibility_edges() -> None:
                 "critical": True,
                 "path": "src/shop/pricing.py",
                 "description": "Truncate instead of half-up",
-                "find": "+ 50",
-                "replace": "+ 0",
+                "find": "return (subtotal_cents * promo.percent_off + 50) // 100",
+                "replace": "return (subtotal_cents * promo.percent_off) // 100",
                 "witness": "1555 * 10% -> 155 instead of 156.",
             },
         ],

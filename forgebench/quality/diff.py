@@ -514,7 +514,7 @@ def extract_python_semantic_tokens(source: str) -> list[tuple[int, str]]:
             if tok.type == tokenize.STRING and tok.start in docstring_positions:
                 continue
             tokens.append((tok.type, tok.string))
-    except tokenize.TokenError:
+    except (tokenize.TokenError, IndentationError):
         # Fallback to non-whitespace word/symbol tokens for partial snippets.
         for word in re.findall(r"[A-Za-z_][A-Za-z0-9_]*|\d+|[^\s]", source):
             tokens.append((tokenize.NAME, word))
@@ -547,7 +547,7 @@ def _semantic_line_tokens(source: str) -> dict[int, list[tuple[int, str]]]:
             if tok.type in ignored:
                 continue
             by_line.setdefault(tok.start[0], []).append((tok.type, tok.string))
-    except tokenize.TokenError:
+    except (tokenize.TokenError, IndentationError):
         pass
     return by_line
 

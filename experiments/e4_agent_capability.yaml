@@ -1,0 +1,7 @@
+name: E4 Candidate Agent Comparison (checkout-promotions)
+kind: E4
+seed: 42
+repos:
+  - shop_api
+tasks_per_repo: 1
+notes: Compare clean minimal, clean alternative, bloated, hardcoded, and unchecked concise candidates.

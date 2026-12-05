@@ -229,19 +229,20 @@ def _run_safe_git(
         "-c",
         "filter.lfs.smudge=false",
     ]
-    env = {
-        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-        "GIT_TERMINAL_PROMPT": "0",
-        "HOME": "/tmp",
-    }
-    proc = subprocess.run(
-        ["git", *cfg, *args],
-        capture_output=True,
-        text=True,
-        env=env,
-        timeout=60,
-        check=False,
-    )
+    with tempfile.TemporaryDirectory(prefix="forgebench-git-home-") as git_home:
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "GIT_TERMINAL_PROMPT": "0",
+            "HOME": git_home,
+        }
+        proc = subprocess.run(
+            ["git", *cfg, *args],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=60,
+            check=False,
+        )
     if proc.returncode != 0:
         raise ForgeBenchError(
             ErrorCode.INVALID_INPUT,

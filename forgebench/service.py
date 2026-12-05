@@ -7,30 +7,41 @@ import platform
 import re
 import sqlite3
 import subprocess
+import threading
 import uuid
 from pathlib import Path
 from typing import Literal
 
 from forgebench import __version__
 from forgebench.config import AccessScope, Settings, load_settings
-from forgebench.domain.canonical import canonical_json_str
+from forgebench.domain.canonical import canonical_json_str, sha256_json
 from forgebench.domain.errors import ErrorCode, ForgeBenchError
 from forgebench.domain.models import (
     ArtifactVisibility,
     EnvironmentSpec,
+    ExecutionReport,
     FindingSeverity,
     HealthReport,
     IsolationMode,
     QualityFinding,
     RepositoryRecord,
+    RequirementSpec,
+    RunState,
+    TaskCategory,
+    TaskContract,
     utc_now_iso,
 )
 from forgebench.domain.policy import QualityPolicy, load_policy
+from forgebench.evaluation.bundle import export_task_zip, rows_to_csv, rows_to_jsonl
+from forgebench.evaluation.candidate import evaluate_candidate_patch, replay_frozen_task
 from forgebench.evaluation.runner_client import RunnerClient
+from forgebench.factory.pipeline import FactoryRunConfig, TaskFactoryPipeline
+from forgebench.model_gateway import ModelClient
 from forgebench.persistence.artifacts import ArtifactStore
 from forgebench.persistence.db import Database
 from forgebench.persistence.queue import EventLog, IdempotencyStore, JobQueue
 from forgebench.quality.prose import scan_prose_for_file
+from forgebench.quality.scoring import create_finding_waiver
 from forgebench.repository.graph import RepositoryGraph, analyze_repository
 from forgebench.repository.ingest import import_git_snapshot
 from forgebench.repository.python_adapter import PythonRepositoryAdapter
@@ -54,7 +65,23 @@ class ApplicationService:
             default_mode=self.settings.runner_mode,
             docker_image=self.settings.docker_image,
         )
+        self.model_client = ModelClient(
+            mode=self.settings.model_mode,
+            provider=self.settings.model_provider,
+            model_name=self.settings.model_name,
+            base_url=self.settings.model_base_url,
+            api_key_env=self.settings.model_api_key_env,
+        )
         self.python_adapter = PythonRepositoryAdapter()
+        self.pipeline = TaskFactoryPipeline(
+            db=self.db,
+            artifacts=self.artifacts,
+            events=self.events,
+            runner_client=self.runner_client,
+            model_client=self.model_client,
+        )
+
+    # -------------------- Health & Policies --------------------
 
     def health(self) -> HealthReport:
         db_ok = self.db.ping()
@@ -127,7 +154,7 @@ class ApplicationService:
         content = self.artifacts.get_bytes(sha256, scope=scope)
         return meta.model_dump(mode="json"), content
 
-    # -------------------- Phase 1: Repository Ingestion & Baseline --------------------
+    # -------------------- Repositories & AST Intelligence --------------------
 
     def import_repository(
         self,
@@ -137,7 +164,6 @@ class ApplicationService:
         allow_local_paths: bool = True,
         isolation_mode: IsolationMode | None = None,
     ) -> dict[str, object]:
-        """Import a pinned Git snapshot, discover Python tests, and verify baseline execution."""
         snapshot = import_git_snapshot(
             source,
             commit=commit,
@@ -243,6 +269,818 @@ class ApplicationService:
                 "baseline": baseline_report.model_dump(mode="json"),
             }
 
+    def list_repositories(self, *, limit: int = 50, offset: int = 0) -> list[RepositoryRecord]:
+        with self.db.read() as conn:
+            rows = conn.execute(
+                "SELECT * FROM repositories ORDER BY created_at DESC LIMIT ? OFFSET ?;",
+                (limit, offset),
+            ).fetchall()
+        return [self._row_to_repo(row) for row in rows]
+
+    def get_repository(self, repo_id: str) -> dict[str, object]:
+        with self.db.read() as conn:
+            row = conn.execute("SELECT * FROM repositories WHERE id = ?;", (repo_id,)).fetchone()
+            if row is None:
+                raise ForgeBenchError(
+                    ErrorCode.NOT_FOUND, f"Repository not found: {repo_id}", status_code=404
+                )
+            repo = self._row_to_repo(row)
+            env_row = (
+                conn.execute("SELECT * FROM environments WHERE id = ?;", (repo.env_id,)).fetchone()
+                if repo.env_id
+                else None
+            )
+        env = self._row_to_env(env_row) if env_row is not None else None
+        baseline = (
+            self.artifacts.get_json(repo.baseline_report_hash, scope=AccessScope.PUBLIC)
+            if repo.baseline_report_hash
+            else None
+        )
+        return {
+            "repository": repo.model_dump(mode="json"),
+            "environment": env.model_dump(mode="json") if env else None,
+            "baseline": baseline,
+        }
+
+    def get_repository_graph(self, repo_id: str) -> RepositoryGraph:
+        data = self.get_repository(repo_id)
+        repo = data["repository"]
+        assert isinstance(repo, dict)
+        graph_hash = repo.get("graph_artifact_hash")
+        if not isinstance(graph_hash, str) or not graph_hash:
+            raise ForgeBenchError(
+                ErrorCode.NOT_FOUND, f"Repository graph unavailable: {repo_id}", status_code=404
+            )
+        return RepositoryGraph.model_validate(
+            self.artifacts.get_json(graph_hash, scope=AccessScope.PUBLIC)
+        )
+
+    # -------------------- Factory Runs & Live Events --------------------
+
+    def create_factory_run(
+        self,
+        config: FactoryRunConfig,
+        *,
+        policy_path: Path | None = None,
+        run_async: bool = False,
+    ) -> dict[str, object]:
+        repo_bundle = self.get_repository(config.repository_id)
+        repo = repo_bundle["repository"]
+        env_raw = repo_bundle["environment"]
+        baseline_raw = repo_bundle["baseline"]
+        assert isinstance(repo, dict)
+        if (
+            repo["import_status"] != "READY"
+            or not isinstance(env_raw, dict)
+            or not isinstance(baseline_raw, dict)
+        ):
+            raise ForgeBenchError(
+                ErrorCode.BASELINE_FAILED,
+                f"Cannot generate tasks for repository with status '{repo['import_status']}'",
+                status_code=400,
+                safe_details={
+                    "repository_id": config.repository_id,
+                    "import_status": repo["import_status"],
+                },
+            )
+
+        policy, policy_hash = self.get_policy(policy_path)
+        env_spec = EnvironmentSpec.model_validate(env_raw)
+        baseline_report = ExecutionReport.model_validate(baseline_raw)
+        repo_graph = self.get_repository_graph(config.repository_id)
+
+        run_id = str(uuid.uuid4())
+        now = utc_now_iso()
+        cfg_dict = config.model_dump(mode="json")
+        cfg_hash = sha256_json(cfg_dict)
+
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO runs (
+                    id, repository_id, config_hash, config_json, policy_id, policy_hash,
+                    state, budget_json, usage_json, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                """,
+                (
+                    run_id,
+                    config.repository_id,
+                    cfg_hash,
+                    canonical_json_str(cfg_dict),
+                    policy.policy_id,
+                    policy_hash,
+                    RunState.QUEUED.value,
+                    canonical_json_str(
+                        {
+                            "max_tokens": config.max_tokens,
+                            "max_cost_usd": config.max_cost_usd,
+                            "max_calls": config.max_calls,
+                        }
+                    ),
+                    canonical_json_str({"used_tokens": 0, "used_cost_usd": 0.0, "used_calls": 0}),
+                    now,
+                    now,
+                ),
+            )
+        job_id = self.jobs.enqueue(step="factory_run", payload={"run_id": run_id}, run_id=run_id)
+        self.events.append(run_id, stage="queued", status="queued", message="Factory run enqueued")
+
+        def _execute() -> dict[str, object]:
+            try:
+                res = self.pipeline.execute_run(
+                    run_id=run_id,
+                    config=config,
+                    repo_record=repo,
+                    env_spec=env_spec,
+                    repo_graph=repo_graph,
+                    baseline_report=baseline_report,
+                    policy=policy,
+                )
+                self.jobs.complete(job_id)
+                return res
+            except Exception as exc:
+                self.jobs.fail(
+                    job_id, error_code=ErrorCode.INTERNAL_ERROR.value, error_message=str(exc)
+                )
+                with self.db.transaction() as conn:
+                    conn.execute(
+                        "UPDATE runs SET state = ?, updated_at = ? WHERE id = ?;",
+                        (RunState.FAILED.value, utc_now_iso(), run_id),
+                    )
+                self.events.append(
+                    run_id, stage="error", status="failed", message=f"Run failed: {exc}"
+                )
+                raise
+
+        if run_async:
+            thread = threading.Thread(target=_execute, name=f"forge-run-{run_id[:8]}", daemon=True)
+            thread.start()
+            return {
+                "run_id": run_id,
+                "job_id": job_id,
+                "status_url": f"/v1/runs/{run_id}",
+                "state": RunState.QUEUED.value,
+            }
+
+        result = _execute()
+        return {"job_id": job_id, "status_url": f"/v1/runs/{run_id}", **result}
+
+    def list_runs(self, *, limit: int = 50, offset: int = 0) -> list[dict[str, object]]:
+        with self.db.read() as conn:
+            rows = conn.execute(
+                "SELECT * FROM runs ORDER BY created_at DESC LIMIT ? OFFSET ?;",
+                (limit, offset),
+            ).fetchall()
+        return [self._row_to_run(r) for r in rows]
+
+    def get_run(self, run_id: str) -> dict[str, object]:
+        with self.db.read() as conn:
+            row = conn.execute("SELECT * FROM runs WHERE id = ?;", (run_id,)).fetchone()
+            if row is None:
+                raise ForgeBenchError(
+                    ErrorCode.NOT_FOUND, f"Run not found: {run_id}", status_code=404
+                )
+            task_rows = conn.execute(
+                "SELECT id, version, family_id, category, difficulty_estimate, state, certificate_hash, comparator_tokens, repair_rounds, summary_json FROM tasks WHERE run_id = ? ORDER BY created_at ASC;",
+                (run_id,),
+            ).fetchall()
+        run_data = self._row_to_run(row)
+        run_data["tasks"] = [
+            {
+                "task_id": str(tr["id"]),
+                "version": int(tr["version"]),
+                "family_id": str(tr["family_id"]),
+                "category": str(tr["category"]),
+                "difficulty_estimate": str(tr["difficulty_estimate"]),
+                "state": str(tr["state"]),
+                "certificate_hash": tr["certificate_hash"],
+                "comparator_tokens": tr["comparator_tokens"],
+                "repair_rounds": int(tr["repair_rounds"]),
+                "summary": json.loads(str(tr["summary_json"])),
+            }
+            for tr in task_rows
+        ]
+        return run_data
+
+    def cancel_run(self, run_id: str) -> dict[str, object]:
+        with self.db.transaction() as conn:
+            row = conn.execute("SELECT state FROM runs WHERE id = ?;", (run_id,)).fetchone()
+            if row is None:
+                raise ForgeBenchError(
+                    ErrorCode.NOT_FOUND, f"Run not found: {run_id}", status_code=404
+                )
+            conn.execute(
+                "UPDATE runs SET cancel_requested = 1, state = CASE WHEN state IN ('QUEUED', 'RUNNING') THEN 'CANCELLED' ELSE state END, updated_at = ? WHERE id = ?;",
+                (utc_now_iso(), run_id),
+            )
+        cancelled_jobs = self.jobs.cancel_for_run(run_id)
+        self.events.append(
+            run_id, stage="cancel", status="cancelled", message="Cancellation requested by operator"
+        )
+        return {"run_id": run_id, "cancel_requested": True, "cancelled_jobs": cancelled_jobs}
+
+    def get_run_events(self, run_id: str, *, after_seq: int = 0) -> list[dict[str, object]]:
+        self.get_run(run_id)
+        return self.events.list_after(run_id, after_seq=after_seq)
+
+    # -------------------- Tasks, Findings, Waivers --------------------
+
+    def list_tasks(
+        self,
+        *,
+        run_id: str | None = None,
+        repository_id: str | None = None,
+        state: str | None = None,
+        category: str | None = None,
+        family_id: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[dict[str, object]]:
+        with self.db.read() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM tasks
+                WHERE (? IS NULL OR run_id = ?)
+                  AND (? IS NULL OR repository_id = ?)
+                  AND (? IS NULL OR state = ?)
+                  AND (? IS NULL OR category = ?)
+                  AND (? IS NULL OR family_id = ?)
+                ORDER BY created_at DESC
+                LIMIT ? OFFSET ?;
+                """,
+                (
+                    run_id,
+                    run_id,
+                    repository_id,
+                    repository_id,
+                    state,
+                    state,
+                    category,
+                    category,
+                    family_id,
+                    family_id,
+                    limit,
+                    offset,
+                ),
+            ).fetchall()
+        return [self._row_to_task_summary(r) for r in rows]
+
+    def get_task_version(
+        self,
+        task_id: str,
+        version: int,
+        *,
+        scope: AccessScope,
+    ) -> dict[str, object]:
+        """Inspect task details, strictly filtering private holdout/reference/mutant artifacts in public scope."""
+        with self.db.read() as conn:
+            row = conn.execute(
+                "SELECT * FROM tasks WHERE id = ? AND version = ?;",
+                (task_id, version),
+            ).fetchone()
+            if row is None:
+                raise ForgeBenchError(
+                    ErrorCode.NOT_FOUND, f"Task {task_id} v{version} not found", status_code=404
+                )
+            art_rows = conn.execute(
+                "SELECT role, artifact_hash, metadata_json FROM task_artifacts WHERE task_id = ? AND task_version = ?;",
+                (task_id, version),
+            ).fetchall()
+            finding_rows = conn.execute(
+                "SELECT id, payload_json, disposition FROM quality_findings WHERE task_id = ? AND task_version = ? AND evaluation_id IS NULL;",
+                (task_id, version),
+            ).fetchall()
+            mutant_rows = conn.execute(
+                "SELECT payload_json FROM mutations WHERE task_id = ? AND task_version = ?;",
+                (task_id, version),
+            ).fetchall()
+            waiver_rows = conn.execute(
+                "SELECT * FROM waivers WHERE task_id = ? AND task_version = ?;",
+                (task_id, version),
+            ).fetchall()
+
+        task_dict = self._row_to_task_summary(row)
+        role_hashes: dict[str, str] = {}
+        for ar in art_rows:
+            role_hashes[str(ar["role"])] = str(ar["artifact_hash"])
+
+        contract = (
+            self.artifacts.get_json(role_hashes["contract"], scope=AccessScope.PUBLIC)
+            if "contract" in role_hashes
+            else None
+        )
+        statement = (
+            self.artifacts.get_text(role_hashes["statement"], scope=AccessScope.PUBLIC)
+            if "statement" in role_hashes
+            else None
+        )
+        visible_tests = (
+            self.artifacts.get_text(role_hashes["visible_tests"], scope=AccessScope.PUBLIC)
+            if "visible_tests" in role_hashes
+            else None
+        )
+        public_cert = (
+            self.artifacts.get_json(role_hashes["public_certificate"], scope=AccessScope.PUBLIC)
+            if "public_certificate" in role_hashes
+            else None
+        )
+
+        # Public view ONLY receives public artifacts (T05 / T32 / T37).
+        if scope == AccessScope.PUBLIC:
+            summary_raw = task_dict.get("summary")
+            safe_summary: dict[str, object] = {}
+            if isinstance(summary_raw, dict):
+                safe_summary = {
+                    "gates": summary_raw.get("gates", []),
+                    "comparator_tokens": summary_raw.get("comparator_tokens"),
+                    "branch_coverage_percent": summary_raw.get("branch_coverage_percent"),
+                }
+            task_dict["summary"] = safe_summary
+            return {
+                "scope": "public",
+                "task": task_dict,
+                "contract": contract,
+                "statement": statement,
+                "visible_tests": visible_tests,
+                "public_certificate": public_cert,
+                "artifact_hashes": {
+                    k: v
+                    for k, v in role_hashes.items()
+                    if k in {"contract", "statement", "visible_tests", "public_certificate"}
+                },
+            }
+
+        # Operator view includes references, holdout, mutation arena, quality reports, provenance, certificate.
+        findings: list[dict[str, object]] = []
+        for fr in finding_rows:
+            fobj = json.loads(str(fr["payload_json"]))
+            fobj["db_finding_id"] = str(fr["id"])
+            fobj["disposition"] = str(fr["disposition"])
+            findings.append(fobj)
+
+        return {
+            "scope": "operator",
+            "task": task_dict,
+            "contract": contract,
+            "statement": statement,
+            "visible_tests": visible_tests,
+            "holdout_tests": self.artifacts.get_text(
+                role_hashes["holdout_tests"], scope=AccessScope.OPERATOR
+            )
+            if "holdout_tests" in role_hashes
+            else None,
+            "reference_a_patch": self.artifacts.get_text(
+                role_hashes["reference_a_patch"], scope=AccessScope.OPERATOR
+            )
+            if "reference_a_patch" in role_hashes
+            else None,
+            "reference_b_patch": self.artifacts.get_text(
+                role_hashes["reference_b_patch"], scope=AccessScope.OPERATOR
+            )
+            if "reference_b_patch" in role_hashes
+            else None,
+            "trace_matrix": self.artifacts.get_json(
+                role_hashes["trace_matrix"], scope=AccessScope.OPERATOR
+            )
+            if "trace_matrix" in role_hashes
+            else {},
+            "quality_ref_a": self.artifacts.get_json(
+                role_hashes["quality_ref_a"], scope=AccessScope.OPERATOR
+            )
+            if "quality_ref_a" in role_hashes
+            else None,
+            "quality_ref_b": self.artifacts.get_json(
+                role_hashes["quality_ref_b"], scope=AccessScope.OPERATOR
+            )
+            if "quality_ref_b" in role_hashes
+            else None,
+            "mutants": [json.loads(str(mr["payload_json"])) for mr in mutant_rows],
+            "findings": findings,
+            "waivers": [dict(w) for w in waiver_rows],
+            "certificate": self.artifacts.get_json(
+                role_hashes["certificate"], scope=AccessScope.OPERATOR
+            )
+            if "certificate" in role_hashes
+            else None,
+            "provenance": self.artifacts.get_json(
+                role_hashes["provenance"], scope=AccessScope.OPERATOR
+            )
+            if "provenance" in role_hashes
+            else [],
+            "artifact_hashes": role_hashes,
+        }
+
+    def waive_finding(
+        self,
+        *,
+        task_id: str,
+        task_version: int,
+        finding_id: str,
+        reason: str,
+        owner: str,
+        scope: AccessScope,
+        evidence_hash: str | None = None,
+    ) -> dict[str, object]:
+        if scope != AccessScope.OPERATOR:
+            raise ForgeBenchError(
+                ErrorCode.FORBIDDEN_SCOPE,
+                "Operator access required to record waivers",
+                status_code=403,
+            )
+        return create_finding_waiver(
+            db=self.db,
+            policy=self.default_policy,
+            task_id=task_id,
+            task_version=task_version,
+            finding_id=finding_id,
+            reason=reason,
+            owner=owner,
+            evidence_hash=evidence_hash,
+        )
+
+    # -------------------- Candidate Evaluation, Replay & Export --------------------
+
+    def evaluate_candidate(
+        self,
+        *,
+        task_id: str,
+        task_version: int,
+        patch_text: str,
+        candidate_label: str = "candidate",
+        include_reduction: bool = False,
+        run_performance: bool = True,
+    ) -> dict[str, object]:
+        details = self.get_task_version(task_id, task_version, scope=AccessScope.OPERATOR)
+        task_info = details["task"]
+        assert isinstance(task_info, dict)
+        repo_bundle = self.get_repository(str(task_info["repository_id"]))
+        repo = repo_bundle["repository"]
+        env_raw = repo_bundle["environment"]
+        assert isinstance(repo, dict) and isinstance(env_raw, dict)
+
+        contract = TaskContract.model_validate(details["contract"])
+        env_spec = EnvironmentSpec.model_validate(env_raw)
+        summary = task_info.get("summary", {})
+        assert isinstance(summary, dict)
+        qa_path = str(summary.get("qa_test_path", "tests/test_generated.py"))
+        holdout_path = str(summary.get("holdout_test_path", "tests/test_holdout.py"))
+        ref_vols_raw = summary.get("reference_volumes", [])
+        ref_vols = [int(v) for v in ref_vols_raw] if isinstance(ref_vols_raw, list) else []
+
+        evaluation = evaluate_candidate_patch(
+            task_id=task_id,
+            task_version=task_version,
+            candidate_label=candidate_label,
+            patch_text=patch_text,
+            snapshot_hash=str(repo["snapshot_artifact_hash"]),
+            env_spec=env_spec,
+            contract=contract,
+            policy=self.default_policy,
+            qa_test_path=qa_path,
+            qa_test_code=str(details["visible_tests"] or ""),
+            holdout_test_path=holdout_path,
+            holdout_test_code=str(details["holdout_tests"] or ""),
+            ref_a_patch=str(details["reference_a_patch"] or ""),
+            reference_volumes=ref_vols,
+            runner_client=self.runner_client,
+            artifacts=self.artifacts,
+            db=self.db,
+            include_reduction=include_reduction,
+            run_performance=run_performance,
+        )
+        return self.get_evaluation(evaluation.id, scope=AccessScope.OPERATOR)
+
+    def list_evaluations(self, task_id: str, task_version: int) -> list[dict[str, object]]:
+        with self.db.read() as conn:
+            rows = conn.execute(
+                "SELECT id, candidate_label, functional_status, quality_status, rankable, composite_score, applicability_mask_json, result_hash, created_at FROM evaluations WHERE task_id = ? AND task_version = ? ORDER BY created_at DESC;",
+                (task_id, task_version),
+            ).fetchall()
+        return [
+            {
+                "id": str(r["id"]),
+                "candidate_label": str(r["candidate_label"]),
+                "functional_status": str(r["functional_status"]),
+                "quality_status": str(r["quality_status"]),
+                "rankable": bool(r["rankable"]),
+                "composite_score": r["composite_score"],
+                "applicability_mask": json.loads(str(r["applicability_mask_json"])),
+                "result_hash": str(r["result_hash"]),
+                "created_at": str(r["created_at"]),
+            }
+            for r in rows
+        ]
+
+    def get_evaluation(self, evaluation_id: str, *, scope: AccessScope) -> dict[str, object]:
+        with self.db.read() as conn:
+            row = conn.execute(
+                "SELECT result_hash FROM evaluations WHERE id = ?;", (evaluation_id,)
+            ).fetchone()
+        if row is None:
+            raise ForgeBenchError(
+                ErrorCode.NOT_FOUND, f"Evaluation not found: {evaluation_id}", status_code=404
+            )
+        ev = self.artifacts.get_json(str(row["result_hash"]), scope=AccessScope.PUBLIC)
+        ev["result_hash"] = str(row["result_hash"])
+        qhash = ev.get("quality_report_hash")
+        quality_report = (
+            self.artifacts.get_json(qhash, scope=AccessScope.PUBLIC)
+            if isinstance(qhash, str) and qhash
+            else None
+        )
+        if scope == AccessScope.PUBLIC:
+            ev.pop("holdout_execution_hash", None)
+            ev.pop("reduction_suggestions", None)
+        return {"evaluation": ev, "quality_report": quality_report}
+
+    def replay_task(self, *, task_id: str, task_version: int, runs: int = 5) -> dict[str, object]:
+        with self.db.read() as conn:
+            row = conn.execute(
+                "SELECT * FROM tasks WHERE id = ? AND version = ?;",
+                (task_id, task_version),
+            ).fetchone()
+            if row is None:
+                raise ForgeBenchError(
+                    ErrorCode.NOT_FOUND,
+                    f"Task {task_id} v{task_version} not found",
+                    status_code=404,
+                )
+            art_rows = conn.execute(
+                "SELECT role, artifact_hash FROM task_artifacts WHERE task_id = ? AND task_version = ?;",
+                (task_id, task_version),
+            ).fetchall()
+
+        task_info = self._row_to_task_summary(row)
+        repo_bundle = self.get_repository(str(task_info["repository_id"]))
+        repo = repo_bundle["repository"]
+        env_raw = repo_bundle["environment"]
+        assert isinstance(repo, dict) and isinstance(env_raw, dict)
+        summary = task_info.get("summary", {})
+        assert isinstance(summary, dict)
+        role_hashes = {str(ar["role"]): str(ar["artifact_hash"]) for ar in art_rows}
+
+        # Verify contract hash safely before decoding so tampered blobs produce a structured replay report.
+        contract_sha = role_hashes.get("contract", "")
+        contract_ok, _ = self.artifacts.verify(contract_sha) if contract_sha else (False, "missing")
+        contract_obj = (
+            TaskContract.model_validate(
+                self.artifacts.get_json(contract_sha, scope=AccessScope.OPERATOR)
+            )
+            if contract_ok
+            else TaskContract(
+                family_id=str(task_info["family_id"]),
+                category=TaskCategory(str(task_info["category"])),
+                base_commit=str(repo["commit_sha"]),
+                objective=str(task_info["objective"]),
+                allowed_paths=["placeholder.py"],
+                requirements=[
+                    RequirementSpec(
+                        id="R01",
+                        priority="mandatory",
+                        behavior="Placeholder for tampered manifest report",
+                        oracle="tampered",
+                        evidence=["placeholder.py"],
+                    )
+                ],
+                quality_policy=str(task_info["policy_hash"]),
+            )
+        )
+
+        report, gate = replay_frozen_task(
+            task_id=task_id,
+            task_version=task_version,
+            runs=runs,
+            snapshot_hash=str(repo["snapshot_artifact_hash"]),
+            role_hashes=role_hashes,
+            env_spec=EnvironmentSpec.model_validate(env_raw),
+            contract=contract_obj,
+            policy=self.default_policy,
+            qa_test_path=str(summary.get("qa_test_path", "tests/test_generated.py")),
+            holdout_test_path=str(summary.get("holdout_test_path", "tests/test_holdout.py")),
+            runner_client=self.runner_client,
+            artifacts=self.artifacts,
+            db=self.db,
+            persist=True,
+        )
+        return {"replay": report.model_dump(mode="json"), "gate": gate.model_dump(mode="json")}
+
+    def get_replay(self, replay_id: str) -> dict[str, object]:
+        with self.db.read() as conn:
+            row = conn.execute(
+                "SELECT result_hash FROM replays WHERE id = ?;", (replay_id,)
+            ).fetchone()
+        if row is None:
+            raise ForgeBenchError(
+                ErrorCode.NOT_FOUND, f"Replay not found: {replay_id}", status_code=404
+            )
+        return dict(self.artifacts.get_json(str(row["result_hash"]), scope=AccessScope.PUBLIC))
+
+    def export_task_bundle(
+        self,
+        *,
+        task_id: str,
+        task_version: int,
+        view: Literal["public", "operator"],
+        scope: AccessScope,
+    ) -> bytes:
+        if view == "operator" and scope != AccessScope.OPERATOR:
+            raise ForgeBenchError(
+                ErrorCode.FORBIDDEN_SCOPE,
+                "Operator access required for operator export",
+                status_code=403,
+            )
+        details = self.get_task_version(task_id, task_version, scope=AccessScope.OPERATOR)
+        task_info = details["task"]
+        assert isinstance(task_info, dict)
+        repo_bundle = self.get_repository(str(task_info["repository_id"]))
+        repo = repo_bundle["repository"]
+        env_raw = repo_bundle["environment"]
+        assert isinstance(repo, dict) and isinstance(env_raw, dict)
+        role_hashes_raw = details.get("artifact_hashes", {})
+        assert isinstance(role_hashes_raw, dict)
+        role_hashes = {str(k): str(v) for k, v in role_hashes_raw.items()}
+
+        setup_md = (
+            f"# Setup Instructions ({task_info['family_id']})\n\n"
+            f"- Base commit: `{repo['commit_sha']}`\n"
+            f"- Adapter: `{env_raw['adapter_version']}` (Python {env_raw['python_version']})\n"
+            f"- Run baseline tests: `{' '.join(env_raw['test_argv'])}`\n"
+            f"- Policy: `{task_info['policy_id']}` (`{task_info['policy_hash']}`)\n"
+        )
+        return export_task_zip(
+            task_id=task_id,
+            task_version=task_version,
+            view=view,
+            scope=scope,
+            artifacts=self.artifacts,
+            role_hashes=role_hashes,
+            snapshot_hash=str(repo["snapshot_artifact_hash"]),
+            setup_instructions=setup_md,
+        )
+
+    def export_dataset(
+        self,
+        *,
+        fmt: Literal["jsonl", "csv"],
+        view: Literal["public", "operator"],
+        scope: AccessScope,
+    ) -> str:
+        if view == "operator" and scope != AccessScope.OPERATOR:
+            raise ForgeBenchError(
+                ErrorCode.FORBIDDEN_SCOPE,
+                "Operator access required for operator dataset export",
+                status_code=403,
+            )
+        tasks = self.list_tasks(limit=500)
+        rows: list[dict[str, object]] = []
+        for t in tasks:
+            row: dict[str, object] = {
+                "task_id": t["task_id"],
+                "version": t["version"],
+                "family_id": t["family_id"],
+                "repository_id": t["repository_id"],
+                "category": t["category"],
+                "difficulty_estimate": t["difficulty_estimate"],
+                "state": t["state"],
+                "policy_id": t["policy_id"],
+                "policy_hash": t["policy_hash"],
+                "contract_hash": t["contract_hash"],
+                "comparator_tokens": t["comparator_tokens"],
+            }
+            if view == "operator":
+                row["certificate_hash"] = t["certificate_hash"]
+                row["repair_rounds"] = t["repair_rounds"]
+            rows.append(row)
+        if fmt == "jsonl":
+            return rows_to_jsonl(rows)
+        fields = [
+            "task_id",
+            "version",
+            "family_id",
+            "repository_id",
+            "category",
+            "difficulty_estimate",
+            "state",
+            "policy_id",
+            "policy_hash",
+            "contract_hash",
+            "comparator_tokens",
+        ]
+        if view == "operator":
+            fields.extend(["certificate_hash", "repair_rounds"])
+        return rows_to_csv(rows, fields)
+
+    # -------------------- Experiments (E1-E5) --------------------
+
+    def list_experiments(self, *, limit: int = 50) -> list[dict[str, object]]:
+        with self.db.read() as conn:
+            rows = conn.execute(
+                "SELECT id, name, kind, config_hash, status, report_hash, created_at FROM experiments ORDER BY created_at DESC LIMIT ?;",
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_experiment(self, experiment_id: str) -> dict[str, object]:
+        with self.db.read() as conn:
+            row = conn.execute(
+                "SELECT report_hash FROM experiments WHERE id = ?;", (experiment_id,)
+            ).fetchone()
+        if row is None:
+            raise ForgeBenchError(
+                ErrorCode.NOT_FOUND, f"Experiment not found: {experiment_id}", status_code=404
+            )
+        report = dict(self.artifacts.get_json(str(row["report_hash"]), scope=AccessScope.PUBLIC))
+        report["report_hash"] = str(row["report_hash"])
+        return report
+
+    def run_experiment_from_config(self, config_dict: dict[str, object]) -> dict[str, object]:
+        from forgebench.evaluation.experiments import ExperimentConfig, execute_experiment
+
+        cfg = ExperimentConfig.model_validate(config_dict)
+        return execute_experiment(self, cfg)
+
+    def run_experiment_file(self, config_path: Path) -> dict[str, object]:
+        from forgebench.evaluation.experiments import execute_experiment, load_experiment_config
+
+        cfg = load_experiment_config(config_path)
+        return execute_experiment(self, cfg)
+
+    # -------------------- First-Party Quality Check --------------------
+
+    def check_first_party_quality(
+        self,
+        *,
+        base_ref: str | None = None,
+        repo_root: Path | None = None,
+    ) -> dict[str, object]:
+        root = (repo_root or self.settings.workspace_root).resolve()
+        policy = self.default_policy
+        em_first = FindingSeverity(policy.prose.first_party_new_em_dash)
+        em_cand = FindingSeverity(policy.prose.candidate_new_em_dash)
+        banner_sev = FindingSeverity(policy.prose.decorative_banners)
+
+        added_by_file: dict[str, set[int] | None] = {}
+        if base_ref:
+            diff_proc = subprocess.run(
+                ["git", "-C", str(root), "diff", "--unified=0", base_ref, "--"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if diff_proc.returncode != 0:
+                raise ForgeBenchError(
+                    ErrorCode.INVALID_INPUT,
+                    f"Unable to compute git diff against {base_ref}: {diff_proc.stderr.strip()}",
+                    status_code=400,
+                )
+            added_by_file = _parse_added_line_numbers(diff_proc.stdout)
+        else:
+            for candidate_path in sorted(root.rglob("*")):
+                if not candidate_path.is_file() or candidate_path.suffix.lower() not in {
+                    ".py",
+                    ".md",
+                }:
+                    continue
+                rel = candidate_path.relative_to(root).as_posix()
+                if rel.startswith((".git/", ".venv/", "frontend/node_modules/", ".forgebench/")):
+                    continue
+                added_by_file[rel] = None
+
+        findings: list[QualityFinding] = []
+        for rel_path, line_set in sorted(added_by_file.items()):
+            full_path = root / rel_path
+            if not full_path.is_file():
+                continue
+            try:
+                content = full_path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+            findings.extend(
+                scan_prose_for_file(
+                    rel_path,
+                    content,
+                    added_lines=line_set,
+                    profile="first_party",
+                    em_dash_severity_first_party=em_first,
+                    em_dash_severity_candidate=em_cand,
+                    banner_severity=banner_sev,
+                )
+            )
+
+        has_block = any(item.severity == FindingSeverity.BLOCK for item in findings)
+        return {
+            "profile": "first_party",
+            "base_ref": base_ref,
+            "policy_id": policy.policy_id,
+            "policy_hash": policy.policy_hash(),
+            "status": "FAIL" if has_block else "PASS",
+            "finding_count": len(findings),
+            "findings": [item.model_dump(mode="json") for item in findings],
+        }
+
+    # -------------------- Internal Row Mappers --------------------
+
     def _insert_repository(
         self,
         record: RepositoryRecord,
@@ -310,55 +1148,6 @@ class ApplicationService:
                     ),
                 )
 
-    def list_repositories(self, *, limit: int = 50, offset: int = 0) -> list[RepositoryRecord]:
-        with self.db.read() as conn:
-            rows = conn.execute(
-                "SELECT * FROM repositories ORDER BY created_at DESC LIMIT ? OFFSET ?;",
-                (limit, offset),
-            ).fetchall()
-        return [self._row_to_repo(row) for row in rows]
-
-    def get_repository(self, repo_id: str) -> dict[str, object]:
-        with self.db.read() as conn:
-            row = conn.execute("SELECT * FROM repositories WHERE id = ?;", (repo_id,)).fetchone()
-            if row is None:
-                raise ForgeBenchError(
-                    ErrorCode.NOT_FOUND,
-                    f"Repository not found: {repo_id}",
-                    status_code=404,
-                )
-            repo = self._row_to_repo(row)
-            env_row = (
-                conn.execute("SELECT * FROM environments WHERE id = ?;", (repo.env_id,)).fetchone()
-                if repo.env_id
-                else None
-            )
-        env = self._row_to_env(env_row) if env_row is not None else None
-        baseline = (
-            self.artifacts.get_json(repo.baseline_report_hash, scope=AccessScope.PUBLIC)
-            if repo.baseline_report_hash
-            else None
-        )
-        return {
-            "repository": repo.model_dump(mode="json"),
-            "environment": env.model_dump(mode="json") if env else None,
-            "baseline": baseline,
-        }
-
-    def get_repository_graph(self, repo_id: str) -> RepositoryGraph:
-        data = self.get_repository(repo_id)
-        repo = data["repository"]
-        assert isinstance(repo, dict)
-        graph_hash = repo.get("graph_artifact_hash")
-        if not isinstance(graph_hash, str) or not graph_hash:
-            raise ForgeBenchError(
-                ErrorCode.NOT_FOUND,
-                f"Repository graph is unavailable for repository {repo_id}",
-                status_code=404,
-            )
-        raw = self.artifacts.get_json(graph_hash, scope=AccessScope.PUBLIC)
-        return RepositoryGraph.model_validate(raw)
-
     def _row_to_repo(self, r: sqlite3.Row) -> RepositoryRecord:
         return RepositoryRecord(
             id=str(r["id"]),
@@ -399,75 +1188,51 @@ class ApplicationService:
             created_at=str(r["created_at"]),
         )
 
-    def check_first_party_quality(
-        self,
-        *,
-        base_ref: str | None = None,
-        repo_root: Path | None = None,
-    ) -> dict[str, object]:
-        """Run first-party prose/em-dash/banner scan on newly added lines relative to base_ref."""
-        root = (repo_root or self.settings.workspace_root).resolve()
-        policy = self.default_policy
-        em_first = FindingSeverity(policy.prose.first_party_new_em_dash)
-        em_cand = FindingSeverity(policy.prose.candidate_new_em_dash)
-        banner_sev = FindingSeverity(policy.prose.decorative_banners)
-
-        added_by_file: dict[str, set[int] | None] = {}
-        if base_ref:
-            diff_proc = subprocess.run(
-                ["git", "-C", str(root), "diff", "--unified=0", base_ref, "--"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if diff_proc.returncode != 0:
-                raise ForgeBenchError(
-                    ErrorCode.INVALID_INPUT,
-                    f"Unable to compute git diff against {base_ref}: {diff_proc.stderr.strip()}",
-                    status_code=400,
-                )
-            added_by_file = _parse_added_line_numbers(diff_proc.stdout)
-        else:
-            for candidate_path in sorted(root.rglob("*")):
-                if not candidate_path.is_file():
-                    continue
-                if candidate_path.suffix.lower() not in {".py", ".md"}:
-                    continue
-                rel = candidate_path.relative_to(root).as_posix()
-                if rel.startswith((".git/", ".venv/", "frontend/node_modules/", ".forgebench/")):
-                    continue
-                added_by_file[rel] = None
-
-        findings: list[QualityFinding] = []
-        for rel_path, line_set in sorted(added_by_file.items()):
-            full_path = root / rel_path
-            if not full_path.is_file():
-                continue
-            try:
-                content = full_path.read_text(encoding="utf-8")
-            except UnicodeDecodeError:
-                continue
-            findings.extend(
-                scan_prose_for_file(
-                    rel_path,
-                    content,
-                    added_lines=line_set,
-                    profile="first_party",
-                    em_dash_severity_first_party=em_first,
-                    em_dash_severity_candidate=em_cand,
-                    banner_severity=banner_sev,
-                )
-            )
-
-        has_block = any(item.severity == FindingSeverity.BLOCK for item in findings)
+    def _row_to_run(self, r: sqlite3.Row) -> dict[str, object]:
         return {
-            "profile": "first_party",
-            "base_ref": base_ref,
-            "policy_id": policy.policy_id,
-            "policy_hash": policy.policy_hash(),
-            "status": "FAIL" if has_block else "PASS",
-            "finding_count": len(findings),
-            "findings": [item.model_dump(mode="json") for item in findings],
+            "id": str(r["id"]),
+            "repository_id": str(r["repository_id"]),
+            "config_hash": str(r["config_hash"]),
+            "config": json.loads(str(r["config_json"])),
+            "policy_id": str(r["policy_id"]),
+            "policy_hash": str(r["policy_hash"]),
+            "state": str(r["state"]),
+            "counts": {
+                "attempted": int(r["attempted_count"]),
+                "certified": int(r["certified_count"]),
+                "rejected": int(r["rejected_count"]),
+                "quarantined": int(r["quarantined_count"]),
+                "infra_error": int(r["infra_error_count"]),
+            },
+            "budget": json.loads(str(r["budget_json"])),
+            "usage": json.loads(str(r["usage_json"])),
+            "cancel_requested": bool(r["cancel_requested"]),
+            "created_at": str(r["created_at"]),
+            "updated_at": str(r["updated_at"]),
+        }
+
+    def _row_to_task_summary(self, r: sqlite3.Row) -> dict[str, object]:
+        return {
+            "task_id": str(r["id"]),
+            "version": int(r["version"]),
+            "run_id": r["run_id"],
+            "family_id": str(r["family_id"]),
+            "repository_id": str(r["repository_id"]),
+            "env_id": r["env_id"],
+            "category": str(r["category"]),
+            "difficulty_estimate": str(r["difficulty_estimate"]),
+            "objective": str(r["objective"]),
+            "contract_hash": str(r["contract_hash"]),
+            "state": str(r["state"]),
+            "assurance_level": str(r["assurance_level"]),
+            "policy_id": str(r["policy_id"]),
+            "policy_hash": str(r["policy_hash"]),
+            "certificate_hash": r["certificate_hash"],
+            "repair_rounds": int(r["repair_rounds"]),
+            "comparator_tokens": r["comparator_tokens"],
+            "summary": json.loads(str(r["summary_json"])),
+            "created_at": str(r["created_at"]),
+            "updated_at": str(r["updated_at"]),
         }
 
 

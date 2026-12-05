@@ -1,0 +1,7 @@
+name: E3 Gate Ablations (shop_api)
+kind: E3
+seed: 42
+repos:
+  - shop_api
+tasks_per_repo: 10
+notes: Disable mutation, Ref B, holdout, diversity, and quality one at a time on fixed inputs.

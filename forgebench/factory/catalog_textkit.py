@@ -389,7 +389,7 @@ def _top_terms_bug(snapshot_dir: Path, base_commit: str, policy_hash: str) -> di
         before_mut,
         before_mut.replace(
             mutated,
-            "    ordered = sorted(counts.items(), key=lambda item: item[0])\n    ordered.sort(key=lambda item: item[1], reverse=True)\n    return ordered[:limit]",
+            "    return sorted(sorted(counts.items(), key=lambda t: t[0]), key=lambda pair: -pair[1])[:limit]",
             1,
         ),
     )
@@ -429,9 +429,10 @@ from textkit.stats import top_terms
 
 
 def test_r01_top_terms_alphabetical_tiebreak() -> None:
-    assert top_terms(["zeta alpha zeta alpha"], limit=2) == [("alpha", 2), ("zeta", 2)]
+    assert top_terms(["Zeta alpha zeta Alpha"], limit=2) == [("alpha", 2), ("zeta", 2)]
     assert top_terms(["c b a"], limit=2) == [("a", 1), ("b", 1)]
     assert top_terms(["x"], limit=0) == []
+    assert top_terms(["a b"], limit=-1) == []
 '''
     holdout = '''"""Holdout tests for top-terms-bug-repair."""
 
@@ -486,14 +487,14 @@ def test_holdout_case_insensitive_tiebreak() -> None:
                 "witness": "Returns more than limit items.",
             },
             {
-                "operator_name": "allow_zero_limit",
+                "operator_name": "allow_negative_limit",
                 "requirement_id": "C01",
                 "critical": True,
                 "path": "src/textkit/stats.py",
-                "description": "Do not guard limit<=0",
+                "description": "Do not guard negative limit",
                 "find": "if limit <= 0:",
-                "replace": "if limit < 0:",
-                "witness": "limit=0 not empty if slice mutated.",
+                "replace": "if limit < -5:",
+                "witness": "limit=-1 slices [:-1] instead of returning [].",
             },
             {
                 "operator_name": "case_sensitive",

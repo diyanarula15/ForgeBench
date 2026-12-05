@@ -24,7 +24,7 @@ def _replace_snippet(snapshot_dir: Path, rel_path: str, old: str, new: str) -> s
 
 def _append_to_file(snapshot_dir: Path, rel_path: str, addition: str) -> str:
     before = (snapshot_dir / rel_path).read_text(encoding="utf-8")
-    after = before.rstrip() + "\n\n" + addition.lstrip()
+    after = before.rstrip() + "\n\n" + addition.lstrip("\n")
     return build_unified_diff(rel_path, before, after)
 
 
@@ -279,32 +279,38 @@ def _tag_normalization(snapshot_dir: Path, base_commit: str, policy_hash: str) -
         quality_policy=policy_hash,
     )
     old = "            tags=list(tags or []),"
-    new_a_pre = """        normalized_tags: list[str] = []
+    helper_a = """
+    def _normalize_tags(self, tags: list[str] | None) -> list[str]:
+        normalized_tags: list[str] = []
         for raw_tag in tags or []:
             cleaned = raw_tag.strip().lower()
             if not cleaned:
                 raise ValidationError("Task tags must not be blank")
             if cleaned not in normalized_tags:
                 normalized_tags.append(cleaned)
-
-        self._counter += 1"""
-    new_b_pre = """        cleaned_tags: list[str] = []
+        return normalized_tags
+"""
+    helper_b = """
+    def _clean_tags(self, raw_tags: list[str] | None) -> list[str]:
+        cleaned_tags: list[str] = []
         seen_tags: set[str] = set()
-        for entry in tags or []:
+        for entry in raw_tags or []:
             token = entry.strip().lower()
             if len(token) == 0:
                 raise ValidationError("Blank task tag is not allowed")
             if token not in seen_tags:
                 seen_tags.add(token)
                 cleaned_tags.append(token)
-
-        self._counter += 1"""
+        return cleaned_tags
+"""
     src = (snapshot_dir / "src/taskflow/board.py").read_text(encoding="utf-8")
-    after_a = src.replace("        self._counter += 1", new_a_pre, 1).replace(
-        old, "            tags=normalized_tags,", 1
+    after_a = (
+        src.replace(old, "            tags=self._normalize_tags(tags),", 1).rstrip()
+        + "\n"
+        + helper_a
     )
-    after_b = src.replace("        self._counter += 1", new_b_pre, 1).replace(
-        old, "            tags=cleaned_tags,", 1
+    after_b = (
+        src.replace(old, "            tags=self._clean_tags(tags),", 1).rstrip() + "\n" + helper_b
     )
     qa = '''"""Acceptance tests for tag-normalization-validation."""
 
@@ -393,7 +399,7 @@ def test_holdout_empty_tag_rejected_and_order_kept() -> None:
                 "critical": True,
                 "path": "src/taskflow/board.py",
                 "description": "Ignore tags completely",
-                "find": "tags=normalized_tags,",
+                "find": "tags=self._normalize_tags(tags),",
                 "replace": "tags=[],",
                 "witness": "Tags dropped.",
             },
@@ -414,8 +420,8 @@ def _transition_bug(snapshot_dir: Path, base_commit: str, policy_hash: str) -> d
         "src/taskflow/rules.py", before_mut, before_mut.replace(mutated, old_clean, 1)
     )
     ref_b_str = before_mut.replace(
-        "def can_transition(current: TaskStatus, target: TaskStatus) -> bool:\n    return target in ALLOWED_TRANSITIONS[current]",
-        "def can_transition(current: TaskStatus, target: TaskStatus) -> bool:\n    if current == TaskStatus.IN_REVIEW and target == TaskStatus.IN_PROGRESS:\n        return True\n    return target in ALLOWED_TRANSITIONS[current]",
+        mutated,
+        "    TaskStatus.IN_REVIEW: frozenset((TaskStatus.IN_PROGRESS, TaskStatus.DONE)),",
         1,
     )
     ref_b = build_unified_diff("src/taskflow/rules.py", before_mut, ref_b_str)
@@ -723,6 +729,7 @@ def test_r01_r02_snapshot_roundtrip() -> None:
 
     restored = BoardService.from_snapshot(raw)
     assert restored.get_task(t1.task_id).status == TaskStatus.IN_PROGRESS
+    assert restored.get_task(t1.task_id).tags == ["core"]
     assert len(restored.audit_log(t1.task_id)) == 1
     t2 = restored.create_task("Second", "bob")
     assert t2.task_id == "TASK-0002"
@@ -867,7 +874,13 @@ def _priority_sort(snapshot_dir: Path, base_commit: str, policy_hash: str) -> di
     if tag is not None:
         result = [item for item in result if tag in item.tags]
     return result"""
-    rules_a = """def filter_tasks(
+    rules_a = """def _order_tasks(items: list[TaskItem], sort_by_priority: bool) -> list[TaskItem]:
+    if sort_by_priority:
+        return sorted(items, key=lambda item: (item.priority, item.task_id))
+    return items
+
+
+def filter_tasks(
     tasks: list[TaskItem],
     *,
     status: TaskStatus | None = None,
@@ -882,10 +895,16 @@ def _priority_sort(snapshot_dir: Path, base_commit: str, policy_hash: str) -> di
         result = [item for item in result if item.owner == owner]
     if tag is not None:
         result = [item for item in result if tag in item.tags]
-    if sort_by_priority:
-        result = sorted(result, key=lambda item: (item.priority, item.task_id))
-    return result"""
-    rules_b = """def filter_tasks(
+    return _order_tasks(result, sort_by_priority)"""
+    rules_b = """def _sort_by_priority(items: list[TaskItem], enabled: bool) -> list[TaskItem]:
+    if not enabled:
+        return items
+    ordered = list(items)
+    ordered.sort(key=lambda t: (t.priority, t.task_id))
+    return ordered
+
+
+def filter_tasks(
     tasks: list[TaskItem],
     *,
     status: TaskStatus | None = None,
@@ -893,16 +912,14 @@ def _priority_sort(snapshot_dir: Path, base_commit: str, policy_hash: str) -> di
     tag: str | None = None,
     sort_by_priority: bool = False,
 ) -> list[TaskItem]:
-    filtered = [
-        item
-        for item in tasks
-        if (status is None or item.status == status)
-        and (owner is None or item.owner == owner)
-        and (tag is None or tag in item.tags)
-    ]
-    if sort_by_priority:
-        filtered.sort(key=lambda t: (t.priority, t.task_id))
-    return filtered"""
+    result = tasks
+    if status is not None:
+        result = [item for item in result if item.status == status]
+    if owner is not None:
+        result = [item for item in result if item.owner == owner]
+    if tag is not None:
+        result = [item for item in result if tag in item.tags]
+    return _sort_by_priority(result, sort_by_priority)"""
     board_old = """    def list_tasks(
         self,
         *,
@@ -1458,6 +1475,8 @@ def test_r01_r02_add_dependency_and_reject_cycles() -> None:
         board.add_dependency(a.task_id, a.task_id)
     with pytest.raises(ValidationError):
         board.add_dependency(a.task_id, c.task_id)
+    with pytest.raises(ValidationError):
+        board.add_dependency(a.task_id, "TASK-9999")
     assert board.get_task(a.task_id).blocked_by == []
 '''
     holdout = '''"""Holdout tests for cycle-check-validation."""

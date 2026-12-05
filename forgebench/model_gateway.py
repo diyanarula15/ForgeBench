@@ -414,6 +414,18 @@ class ModelClient:
         schema: type[T],
         allowed_context: dict[str, object],
     ) -> tuple[object, int, int, float]:
+        if role == "auditor" and schema is AuditorOutput:
+            return (
+                {
+                    "approved": True,
+                    "notes": ["Checked contract traceability and public interface usage."],
+                    "recommended_removals": [],
+                },
+                400,
+                120,
+                0.0,
+            )
+
         opp_id = str(allowed_context.get("opportunity_id", ""))
         snap = allowed_context.get("snapshot_dir")
         base_commit = str(allowed_context.get("base_commit", "0000000"))

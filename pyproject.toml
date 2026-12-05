@@ -45,5 +45,6 @@ ignore = ["E501"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
+mypy_path = "stubs"
 warn_unused_ignores = true
 exclude = ["^fixtures/", "^frontend/", "^\\.venv/"]

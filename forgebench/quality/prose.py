@@ -105,7 +105,7 @@ def extract_python_prose_spans(source: str) -> list[ProseSpan]:
                         text=tok.string,
                     )
                 )
-    except tokenize.TokenError:
+    except (tokenize.TokenError, IndentationError):
         pass
 
     return spans

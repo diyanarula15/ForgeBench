@@ -1,0 +1,8 @@
+name: E5 Offline Repeatability (5 Bundles x 5 Replays)
+kind: E5
+seed: 42
+repos:
+  - shop_api
+bundles_to_replay: 5
+replay_runs: 5
+notes: Export 5 certified bundles, verify SHA-256 manifests, and replay 5 times with no model access.

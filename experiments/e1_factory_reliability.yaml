@@ -1,0 +1,10 @@
+name: E1 Factory Reliability Pilot (3 Repos x 10 Proposals)
+kind: E1
+seed: 42
+repos:
+  - shop_api
+  - taskflow
+  - textkit
+tasks_per_repo: 10
+replay_runs: 2
+notes: Compare single-pass control against full G01-G12 ForgeBench factory across 3 MIT fixtures.
