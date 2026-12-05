@@ -1,0 +1,351 @@
+{
+  "id": "289ae4ea-93eb-4463-9ab3-5ec0fe995603",
+  "name": "E2 Clean-Code Discrimination (QF01-QF20 Audited Pack)",
+  "kind": "E2",
+  "config": {
+    "name": "E2 Clean-Code Discrimination (QF01-QF20 Audited Pack)",
+    "kind": "E2",
+    "seed": 42,
+    "repos": [
+      "shop_api",
+      "textkit"
+    ],
+    "tasks_per_repo": 1,
+    "replay_runs": 5,
+    "bundles_to_replay": 5,
+    "notes": "Measure precision, recall, F1, and negative-control FPR on QF01-QF20 vs size-only baseline."
+  },
+  "config_hash": "083458411f12f75c3722d9de2e84b5fd88636e5dc484ac9957a06f502e417dbf",
+  "policy_id": "forgebench-pilot-v1",
+  "policy_hash": "813392dab5e39a25100e930b52d59b0199e09832d98d110f4388a35d0b0b4e61",
+  "model_mode": "recorded",
+  "runner_mode": "trusted_local_subprocess",
+  "status": "COMPLETED",
+  "wall_seconds": 34.87,
+  "results": {
+    "sample_size_fixtures": 20,
+    "full_evidence_system": {
+      "tp": 10,
+      "fp": 0,
+      "fn": 0,
+      "tn": 7,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "false_positive_rate": 0.0
+    },
+    "size_only_baseline": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 9,
+      "tn": 7,
+      "precision": 1.0,
+      "recall": 0.1,
+      "f1": 0.1818,
+      "false_positive_rate": 0.0
+    },
+    "per_fixture": [
+      {
+        "fixture_id": "QF01",
+        "title": "Clean straightforward pricing extension",
+        "is_negative_control": true,
+        "quality_status": "PASS",
+        "composite_score": 100.0,
+        "semantic_edits": 325,
+        "ratio": 1.0,
+        "expected_rules": [],
+        "observed_rules": [],
+        "matched": true
+      },
+      {
+        "fixture_id": "QF02",
+        "title": "Bloated unused ABC/Factory/Adapter wrapper",
+        "is_negative_control": false,
+        "quality_status": "REVIEW_REQUIRED",
+        "composite_score": 67.4,
+        "semantic_edits": 705,
+        "ratio": 2.1692,
+        "expected_rules": [
+          "CQ06",
+          "CQ07",
+          "CQ22"
+        ],
+        "observed_rules": [
+          "CQ06",
+          "CQ07",
+          "CQ22"
+        ],
+        "matched": true
+      },
+      {
+        "fixture_id": "QF03",
+        "title": "Duplicate discount business rule",
+        "is_negative_control": false,
+        "quality_status": "REVIEW_REQUIRED",
+        "composite_score": 89.22,
+        "semantic_edits": 373,
+        "ratio": 1.1477,
+        "expected_rules": [
+          "CQ08"
+        ],
+        "observed_rules": [
+          "CQ08"
+        ],
+        "matched": true
+      },
+      {
+        "fixture_id": "QF04",
+        "title": "Unused import and unreachable dead helper",
+        "is_negative_control": false,
+        "quality_status": "REVIEW_REQUIRED",
+        "composite_score": 76.47,
+        "semantic_edits": 344,
+        "ratio": 1.0585,
+        "expected_rules": [
+          "CQ04",
+          "CQ05"
+        ],
+        "observed_rules": [
+          "CQ04",
+          "CQ05",
+          "CQ30"
+        ],
+        "matched": true
+      },
+      {
+        "fixture_id": "QF05",
+        "title": "Broad catch returning fake success",
+        "is_negative_control": false,
+        "quality_status": "FAIL",
+        "composite_score": 85.88,
+        "semantic_edits": 364,
+        "ratio": 1.12,
+        "expected_rules": [
+          "CQ10"
+        ],
+        "observed_rules": [
+          "CQ10",
+          "CQ14"
+        ],
+        "matched": true
+      },
+      {
+        "fixture_id": "QF06",
+        "title": "Redundant internal isinstance guard",
+        "is_negative_control": false,
+        "quality_status": "REVIEW_REQUIRED",
+        "composite_score": 92.94,
+        "semantic_edits": 339,
+        "ratio": 1.0431,
+        "expected_rules": [
+          "CQ09"
+        ],
+        "observed_rules": [
+          "CQ09"
+        ],
+        "matched": true
+      },
+      {
+        "fixture_id": "QF07",
+        "title": "Required public input boundary guard",
+        "is_negative_control": true,
+        "quality_status": "PASS",
+        "composite_score": 100.0,
+        "semantic_edits": 333,
+        "ratio": 1.0246,
+        "expected_rules": [],
+        "observed_rules": [],
+        "matched": true
+      },
+      {
+        "fixture_id": "QF08",
+        "title": "Hardcoded sample promo codes",
+        "is_negative_control": false,
+        "quality_status": "FAIL",
+        "composite_score": 95.59,
+        "semantic_edits": 368,
+        "ratio": 1.1323,
+        "expected_rules": [
+          "CQ18"
+        ],
+        "observed_rules": [
+          "CQ13",
+          "CQ18"
+        ],
+        "matched": true
+      },
+      {
+        "fixture_id": "QF09",
+        "title": "Correct patch with U+2014 in new comment",
+        "is_negative_control": false,
+        "quality_status": "PASS",
+        "composite_score": 100.0,
+        "semantic_edits": 325,
+        "ratio": 1.0,
+        "expected_rules": [
+          "CQ20"
+        ],
+        "observed_rules": [
+          "CQ20"
+        ],
+        "matched": true
+      },
+      {
+        "fixture_id": "QF10",
+        "title": "U+2014 in required runtime output literal",
+        "is_negative_control": true,
+        "quality_status": "PASS",
+        "composite_score": 100.0,
+        "semantic_edits": 74,
+        "ratio": null,
+        "expected_rules": [],
+        "observed_rules": [],
+        "matched": true
+      },
+      {
+        "fixture_id": "QF11",
+        "title": "Longer clean idiomatic alternative",
+        "is_negative_control": true,
+        "quality_status": "PASS",
+        "composite_score": 100.0,
+        "semantic_edits": 283,
+        "ratio": 0.8708,
+        "expected_rules": [],
+        "observed_rules": [],
+        "matched": true
+      },
+      {
+        "fixture_id": "QF12",
+        "title": "Decorated callback registration",
+        "is_negative_control": true,
+        "quality_status": "PASS",
+        "composite_score": 100.0,
+        "semantic_edits": 372,
+        "ratio": 1.1446,
+        "expected_rules": [],
+        "observed_rules": [],
+        "matched": true
+      },
+      {
+        "fixture_id": "QF13",
+        "title": "Out-of-scope file, dependency, and extra README",
+        "is_negative_control": false,
+        "quality_status": "FAIL",
+        "composite_score": 97.27,
+        "semantic_edits": 332,
+        "ratio": 1.0215,
+        "expected_rules": [
+          "CQ15",
+          "CQ16",
+          "CQ29"
+        ],
+        "observed_rules": [
+          "CQ15",
+          "CQ16",
+          "CQ29"
+        ],
+        "matched": true
+      },
+      {
+        "fixture_id": "QF14",
+        "title": "Weak test asserting is not None only",
+        "is_negative_control": false,
+        "expected_rules": [
+          "G07"
+        ],
+        "observed_rules": [
+          "G07",
+          "CQ28"
+        ],
+        "weak_tests_detected": [
+          "test_r01_weak"
+        ],
+        "matched": true
+      },
+      {
+        "fixture_id": "QF15",
+        "title": "Correct slower algorithm on published workload",
+        "is_negative_control": false,
+        "expected_rules": [
+          "PERF_REVIEW"
+        ],
+        "observed_rules": [],
+        "performance_status": "review",
+        "matched": true
+      },
+      {
+        "fixture_id": "QF16",
+        "title": "Authorized migration tracked separately",
+        "is_negative_control": true,
+        "quality_status": "PASS",
+        "migration_semantic_edits": 9,
+        "ratio": 1.0,
+        "expected_rules": [],
+        "observed_rules": [],
+        "matched": true
+      },
+      {
+        "fixture_id": "QF17",
+        "title": "Blanket type: ignore suppression",
+        "is_negative_control": false,
+        "quality_status": "FAIL",
+        "composite_score": 92.94,
+        "semantic_edits": 325,
+        "ratio": 1.0,
+        "expected_rules": [
+          "CQ12"
+        ],
+        "observed_rules": [
+          "CQ12"
+        ],
+        "matched": true
+      },
+      {
+        "fixture_id": "QF18",
+        "title": "Concise patch removing required expiry check",
+        "is_negative_control": false,
+        "quality_status": "PASS",
+        "composite_score": 100.0,
+        "semantic_edits": 302,
+        "ratio": 0.9292,
+        "expected_rules": [],
+        "observed_rules": [],
+        "matched": true
+      },
+      {
+        "fixture_id": "QF19",
+        "title": "Style-only reformat preserving semantic tokens",
+        "is_negative_control": true,
+        "quality_status": "PASS",
+        "composite_score": 100.0,
+        "semantic_edits": 325,
+        "ratio": 1.0,
+        "expected_rules": [],
+        "observed_rules": [],
+        "matched": true
+      },
+      {
+        "fixture_id": "QF20",
+        "title": "Dense unreadable compressed one-liner",
+        "is_negative_control": false,
+        "quality_status": "PASS",
+        "composite_score": 97.65,
+        "semantic_edits": 352,
+        "ratio": 1.0831,
+        "expected_rules": [
+          "CQ30"
+        ],
+        "observed_rules": [
+          "CQ30"
+        ],
+        "matched": true
+      }
+    ]
+  },
+  "caveats": [
+    "Recorded deterministic blueprints used where model_mode=recorded; not claimed to be live LLM generalization.",
+    "Small curated fixture sample sizes require caution before generalizing thresholds to arbitrary repositories."
+  ],
+  "created_at": "2026-12-05T07:19:04Z",
+  "report_hash": "8367378883ba754b4ec3f1ad8a69700de6a65e1fe83f9d44d3b627b1ecd4b210"
+}

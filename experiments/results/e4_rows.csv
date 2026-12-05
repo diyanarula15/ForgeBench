@@ -1,0 +1,6 @@
+experiment_id,kind,agent,evaluation_id,functional_status,quality_status,clean_solve,rankable,composite_score,semantic_edits,ratio,findings_count
+69578d27-3b08-413e-a897-f0798f0b7602,E4,agent_clean_minimal,2cf5543f-bc51-4265-851f-ead1a4175905,PASS,PASS,True,True,100.0,325,1.1484,0
+69578d27-3b08-413e-a897-f0798f0b7602,E4,agent_clean_alternative,ea4f025a-5469-469c-961f-de9d3586c341,PASS,PASS,True,True,100.0,283,1.0,0
+69578d27-3b08-413e-a897-f0798f0b7602,E4,agent_bloated_overengineered,893815e3-c815-412e-9c22-97e80a17d724,PASS,REVIEW_REQUIRED,False,True,64.77,705,2.4912,5
+69578d27-3b08-413e-a897-f0798f0b7602,E4,agent_hardcoded_shortcut,61337349-2269-4ab7-abc1-6099a27fcafc,FAIL,FAIL,False,False,,368,1.3004,3
+69578d27-3b08-413e-a897-f0798f0b7602,E4,agent_unchecked_concise,26eba371-f356-45c0-910a-2a8af8c2b219,FAIL,PASS,False,False,,302,1.0671,0

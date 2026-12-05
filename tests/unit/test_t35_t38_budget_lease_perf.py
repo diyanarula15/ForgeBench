@@ -93,3 +93,30 @@ def test_t38_missing_performance_workload_reports_not_applicable_never_zero(tmp_
     assert summary.status == "not_applicable"
     assert summary.slowdown_ratio is None
     assert summary.candidate_median_ms is None
+
+
+def test_experiment_csv_and_jsonl_export(tmp_path: Path) -> None:
+    import csv
+    import json
+
+    from forgebench.evaluation.experiments import write_experiment_exports
+
+    sample_report: dict[str, object] = {
+        "id": "exp-test-1",
+        "kind": "E4",
+        "results": {
+            "candidates": [
+                {"agent": "clean", "clean_solve": True, "composite_score": 96.5},
+                {"agent": "bloated", "clean_solve": False, "composite_score": 68.0},
+            ]
+        },
+    }
+    exported = write_experiment_exports(sample_report, tmp_path / "out")
+    assert Path(exported["json"]).is_file()
+    lines = Path(exported["jsonl"]).read_text(encoding="utf-8").strip().splitlines()
+    assert len(lines) == 2
+    assert json.loads(lines[0])["agent"] == "clean"
+    with Path(exported["csv"]).open(encoding="utf-8") as cf:
+        rows = list(csv.DictReader(cf))
+    assert len(rows) == 2
+    assert rows[1]["agent"] == "bloated"

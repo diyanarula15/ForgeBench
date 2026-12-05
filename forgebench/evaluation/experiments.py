@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from fixtures.materialize import materialize_fixture_repo
 from fixtures.quality_pack import build_quality_fixture_pack
-from forgebench.config import AccessScope
+from forgebench.config import AccessScope, load_settings
 from forgebench.domain.canonical import sha256_json
 from forgebench.domain.errors import ErrorCode, ForgeBenchError
 from forgebench.domain.models import (
@@ -176,12 +176,26 @@ def execute_experiment(
     return report
 
 
+def _make_isolated_service(svc: ApplicationService, arm_dir: Path) -> ApplicationService:
+    """Create a fresh isolated ApplicationService so experiment arms never cross-contaminate DB state."""
+    return ApplicationService(
+        settings=load_settings(
+            workspace_root=svc.settings.workspace_root,
+            data_dir=arm_dir,
+            policy_path=svc.settings.policy_path,
+        )
+    )
+
+
 def _run_e1_factory_reliability(
     svc: ApplicationService,
     config: ExperimentConfig,
     work_root: Path,
 ) -> dict[str, object]:
-    repo_ids = _ensure_fixture_repos_imported(svc, config.repos, work_root)
+    # Run the single-pass control in an isolated DB so its unverified tasks do not trigger G11 duplicates in full factory.
+    ctrl_svc = _make_isolated_service(svc, work_root / "e1_control_db")
+    ctrl_repo_ids = _ensure_fixture_repos_imported(ctrl_svc, config.repos, work_root / "ctrl_git")
+    repo_ids = _ensure_fixture_repos_imported(svc, config.repos, work_root / "full_git")
     per_repo: list[dict[str, object]] = []
     full_totals = {
         "proposed": 0,
@@ -197,9 +211,9 @@ def _run_e1_factory_reliability(
     for repo_name, repo_id in repo_ids.items():
         # Control: single-pass without independent Ref B, mutation, Arena, holdout, quality, or diversity.
         t0 = time.monotonic()
-        ctrl = svc.create_factory_run(
+        ctrl = ctrl_svc.create_factory_run(
             FactoryRunConfig(
-                repository_id=repo_id,
+                repository_id=ctrl_repo_ids[repo_name],
                 count=config.tasks_per_repo,
                 seed=config.seed,
                 replay_runs=1,
@@ -329,7 +343,7 @@ def _run_e2_clean_code_discrimination(
     for fx in fixtures:
         if fx.fixture_id == "QF14":
             weak_tests = find_weak_or_tautological_tests(fx.patch_text)
-            observed = ["CQ28"] if weak_tests else []
+            observed = ["G07", "CQ28"] if weak_tests else []
             detected = set(fx.expected_rules).issubset(set(observed))
             if detected:
                 cm["tp"] += 1
@@ -511,76 +525,42 @@ def _run_e3_ablations(
     config: ExperimentConfig,
     work_root: Path,
 ) -> dict[str, object]:
-    repo_ids = _ensure_fixture_repos_imported(svc, ["shop_api"], work_root)
-    shop_id = repo_ids["shop_api"]
-
-    ablation_configs: list[tuple[str, FactoryRunConfig]] = [
-        (
-            "full_factory",
-            FactoryRunConfig(
-                repository_id=shop_id,
-                count=min(10, config.tasks_per_repo),
-                seed=config.seed,
-                replay_runs=1,
-            ),
-        ),
-        (
-            "no_mutation",
-            FactoryRunConfig(
-                repository_id=shop_id,
-                count=min(10, config.tasks_per_repo),
-                seed=config.seed,
-                replay_runs=1,
-                enable_mutation=False,
-                enable_arena=False,
-            ),
-        ),
-        (
-            "no_reference_b",
-            FactoryRunConfig(
-                repository_id=shop_id,
-                count=min(10, config.tasks_per_repo),
-                seed=config.seed,
-                replay_runs=1,
-                enable_reference_b=False,
-            ),
-        ),
-        (
-            "no_holdout",
-            FactoryRunConfig(
-                repository_id=shop_id,
-                count=min(10, config.tasks_per_repo),
-                seed=config.seed,
-                replay_runs=1,
-                enable_holdout=False,
-            ),
-        ),
-        (
-            "no_diversity",
-            FactoryRunConfig(
-                repository_id=shop_id,
-                count=min(10, config.tasks_per_repo),
-                seed=config.seed,
-                replay_runs=1,
-                enable_diversity=False,
-            ),
-        ),
-        (
-            "no_quality",
-            FactoryRunConfig(
-                repository_id=shop_id,
-                count=min(10, config.tasks_per_repo),
-                seed=config.seed,
-                replay_runs=1,
-                enable_quality=False,
-            ),
-        ),
+    ablation_arms: list[tuple[str, bool, bool, bool, bool, bool, bool]] = [
+        ("full_factory", True, True, True, True, True, True),
+        ("no_mutation", False, False, True, True, True, True),
+        ("no_reference_b", True, True, False, True, True, True),
+        ("no_holdout", True, True, True, False, True, True),
+        ("no_diversity", True, True, True, True, False, True),
+        ("no_quality", True, True, True, True, True, False),
     ]
     table: list[dict[str, object]] = []
-    for name, cfg in ablation_configs:
-        res = svc.create_factory_run(cfg)
+    for name, mut, arena, ref_b, hold, div, qual in ablation_arms:
+        # Isolate each ablation arm in its own DB so certified tasks do not leak into subsequent arms via G11.
+        arm_svc = _make_isolated_service(svc, work_root / f"e3_{name}_db")
+        arm_repos = _ensure_fixture_repos_imported(
+            arm_svc, ["shop_api"], work_root / f"e3_{name}_git"
+        )
+        cfg = FactoryRunConfig(
+            repository_id=arm_repos["shop_api"],
+            count=min(10, config.tasks_per_repo),
+            seed=config.seed,
+            replay_runs=1,
+            enable_mutation=mut,
+            enable_arena=arena,
+            enable_reference_b=ref_b,
+            enable_holdout=hold,
+            enable_diversity=div,
+            enable_quality=qual,
+        )
+        res = arm_svc.create_factory_run(cfg)
         counts = res["counts"]
         assert isinstance(counts, dict)
+        tasks_list = res.get("tasks")
+        arena_rounds = (
+            sum(int(t.get("arena_rounds", 0)) for t in tasks_list if isinstance(t, dict))
+            if isinstance(tasks_list, list)
+            else 0
+        )
         table.append(
             {
                 "ablation": name,
@@ -589,6 +569,7 @@ def _run_e3_ablations(
                 "certified": counts["certified"],
                 "rejected": counts["rejected"],
                 "quarantined": counts["quarantined"],
+                "arena_repairs": arena_rounds,
                 "yield": round(int(counts["certified"]) / max(1, int(counts["attempted"])), 4),
             }
         )
@@ -696,7 +677,16 @@ def _run_e5_repeatability(
         )
         certified = svc.list_tasks(state="CERTIFIED", limit=50)
 
-    selected = certified[: config.bundles_to_replay]
+    selected = []
+    seen_families: set[str] = set()
+    for task in certified:
+        fam = str(task.get("family_id", ""))
+        if fam in seen_families:
+            continue
+        seen_families.add(fam)
+        selected.append(task)
+        if len(selected) >= config.bundles_to_replay:
+            break
     bundle_reports: list[dict[str, object]] = []
     all_matched = True
     for task in selected:

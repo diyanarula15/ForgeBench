@@ -26,7 +26,7 @@ dependencies = [
 forge = "forgebench.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["forgebench*", "runner*"]
+include = ["forgebench*", "runner*", "fixtures"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

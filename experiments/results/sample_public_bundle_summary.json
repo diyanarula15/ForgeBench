@@ -1,0 +1,30 @@
+{
+  "public_zip_verified": true,
+  "public_zip_errors": [],
+  "zip_bytes": 16038,
+  "files": [
+    "PROBLEM_STATEMENT.md",
+    "SETUP.md",
+    "base_snapshot.tar.gz",
+    "contract.json",
+    "manifest.json",
+    "public_summary.json",
+    "tests/visible_tests.py"
+  ],
+  "manifest": {
+    "exported_at": "2026-12-05T07:17:54Z",
+    "files": {
+      "PROBLEM_STATEMENT.md": "0cd0080db526be910cfbecce72bf0c1266299e8a4e2d1c92276afc7966eade5b",
+      "SETUP.md": "e8b6148e7988af5e66edd13e76524de8e21cfbbcf6a1438f74d47a3dc7410117",
+      "base_snapshot.tar.gz": "443cfb62c833708a2a42d1baa641c4df21fbbf54447da811bab04080121f8a48",
+      "contract.json": "80978b8e8a10a9b3e4ff5116214939ce7d13b43cb49515e9b06633bdae75a886",
+      "public_summary.json": "5e29a7eda0189f4fac2178c3c82f0e178046d8e024b7840be011a766b95962a8",
+      "tests/visible_tests.py": "b5c239174cc93f2adb13b54819758f1c53da26dc00b67c787b2c6b5317e1eb91"
+    },
+    "schema_version": 1,
+    "task_id": "48b67276-f3a7-440c-b34d-68d8b8c1917b",
+    "task_version": 1,
+    "view": "public"
+  },
+  "certificate": null
+}

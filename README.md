@@ -39,10 +39,15 @@ Prerequisites: Python 3.11+ (tested on Python 3.12.13), Git, Node.js 20+ (option
 .venv/bin/ruff check .
 .venv/bin/ruff format --check .
 .venv/bin/mypy forgebench runner
+.venv/bin/bandit -q -r forgebench runner -ll
 .venv/bin/forge quality check --profile first-party
 .venv/bin/pytest -q tests/unit tests/integration tests/security tests/e2e
 (cd frontend && npm run lint && npm run typecheck && npm run test && npm run build)
 ```
+
+## Pilot Benchmark Results
+
+Measured E1-E5 outputs, CSV/JSONL exports, verified public bundle sample, CLI demo transcript, and limitations are recorded in [experiments/results/REPORT.md](experiments/results/REPORT.md).
 
 ## Specification Document Set
 

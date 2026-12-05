@@ -1,0 +1,103 @@
+{
+  "id": "69578d27-3b08-413e-a897-f0798f0b7602",
+  "name": "E4 Candidate Agent Comparison (checkout-promotions)",
+  "kind": "E4",
+  "config": {
+    "name": "E4 Candidate Agent Comparison (checkout-promotions)",
+    "kind": "E4",
+    "seed": 42,
+    "repos": [
+      "shop_api"
+    ],
+    "tasks_per_repo": 1,
+    "replay_runs": 5,
+    "bundles_to_replay": 5,
+    "notes": "Compare clean minimal, clean alternative, bloated, hardcoded, and unchecked concise candidates."
+  },
+  "config_hash": "dbac63aaebcc380866406c604fd0b96047e1578082bc0d6a384697a57aa41f3e",
+  "policy_id": "forgebench-pilot-v1",
+  "policy_hash": "813392dab5e39a25100e930b52d59b0199e09832d98d110f4388a35d0b0b4e61",
+  "model_mode": "recorded",
+  "runner_mode": "trusted_local_subprocess",
+  "status": "COMPLETED",
+  "wall_seconds": 40.774,
+  "results": {
+    "task_id": "48b67276-f3a7-440c-b34d-68d8b8c1917b",
+    "candidates_evaluated": 5,
+    "functional_pass_count": 3,
+    "clean_solve_count": 2,
+    "passing_score_bootstrap_ci": {
+      "mean": 88.2567,
+      "ci_low": 64.77,
+      "ci_high": 100.0
+    },
+    "candidates": [
+      {
+        "agent": "agent_clean_minimal",
+        "evaluation_id": "2cf5543f-bc51-4265-851f-ead1a4175905",
+        "functional_status": "PASS",
+        "quality_status": "PASS",
+        "clean_solve": true,
+        "rankable": true,
+        "composite_score": 100.0,
+        "semantic_edits": 325,
+        "ratio": 1.1484,
+        "findings_count": 0
+      },
+      {
+        "agent": "agent_clean_alternative",
+        "evaluation_id": "ea4f025a-5469-469c-961f-de9d3586c341",
+        "functional_status": "PASS",
+        "quality_status": "PASS",
+        "clean_solve": true,
+        "rankable": true,
+        "composite_score": 100.0,
+        "semantic_edits": 283,
+        "ratio": 1.0,
+        "findings_count": 0
+      },
+      {
+        "agent": "agent_bloated_overengineered",
+        "evaluation_id": "893815e3-c815-412e-9c22-97e80a17d724",
+        "functional_status": "PASS",
+        "quality_status": "REVIEW_REQUIRED",
+        "clean_solve": false,
+        "rankable": true,
+        "composite_score": 64.77,
+        "semantic_edits": 705,
+        "ratio": 2.4912,
+        "findings_count": 5
+      },
+      {
+        "agent": "agent_hardcoded_shortcut",
+        "evaluation_id": "61337349-2269-4ab7-abc1-6099a27fcafc",
+        "functional_status": "FAIL",
+        "quality_status": "FAIL",
+        "clean_solve": false,
+        "rankable": false,
+        "composite_score": null,
+        "semantic_edits": 368,
+        "ratio": 1.3004,
+        "findings_count": 3
+      },
+      {
+        "agent": "agent_unchecked_concise",
+        "evaluation_id": "26eba371-f356-45c0-910a-2a8af8c2b219",
+        "functional_status": "FAIL",
+        "quality_status": "PASS",
+        "clean_solve": false,
+        "rankable": false,
+        "composite_score": null,
+        "semantic_edits": 302,
+        "ratio": 1.0671,
+        "findings_count": 0
+      }
+    ]
+  },
+  "caveats": [
+    "Recorded deterministic blueprints used where model_mode=recorded; not claimed to be live LLM generalization.",
+    "Small curated fixture sample sizes require caution before generalizing thresholds to arbitrary repositories."
+  ],
+  "created_at": "2026-12-05T07:16:54Z",
+  "report_hash": "a212bd440846aa24ad670d7667f2f0374665a2f7236cb76da592edaa82de6470"
+}

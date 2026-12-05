@@ -25,6 +25,8 @@ jobs:
           ruff format --check .
       - name: Mypy strict typecheck
         run: mypy forgebench runner
+      - name: Bandit security check (Medium/High)
+        run: bandit -q -r forgebench runner -ll
       - name: First-party prose policy check
         run: forge quality check --profile first-party
       - name: Pytest suites
@@ -32,6 +34,7 @@ jobs:
           pytest -q tests/unit
           pytest -q tests/integration
           pytest -q tests/security
+          pytest -q tests/e2e
 
   frontend-checks:
     runs-on: ubuntu-latest

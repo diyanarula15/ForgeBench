@@ -132,7 +132,6 @@ def generate_ast_structural_mutants(
             if len(mutants) >= max_mutants:
                 return mutants
     return mutants
-    return mutants
 
 
 def build_semantic_mutant_candidates(

@@ -207,3 +207,35 @@ def test_t31_external_oracle_keeps_hidden_tests_outside_candidate_workspace(tmp_
     assert report.exit_code == 0
     assert report.passed_count == 1
     assert os.path.exists(repo_dir)
+
+
+def test_junit_parser_rejects_xxe_doctype_and_parses_outcomes(tmp_path: Path) -> None:
+    from runner.executor import parse_junit_xml
+
+    xxe_xml = tmp_path / "xxe.xml"
+    xxe_xml.write_text(
+        '<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>'
+        '<testsuite><testcase classname="a" name="b"><failure message="&xxe;"/></testcase></testsuite>',
+        encoding="utf-8",
+    )
+    assert parse_junit_xml(xxe_xml) == []
+
+    valid_xml = tmp_path / "valid.xml"
+    valid_xml.write_text(
+        "<testsuite>"
+        '<testcase classname="mod" name="test_ok" time="0.02"/>'
+        '<testcase classname="mod" name="test_fail" time="0.03">'
+        '<failure message="AssertionError: expected 1">assert 2 == 1</failure>'
+        "</testcase>"
+        '<testcase classname="mod" name="test_skip" time="0.0">'
+        '<skipped type="pytest.xfail" message="known"/>'
+        "</testcase>"
+        "</testsuite>",
+        encoding="utf-8",
+    )
+    parsed = parse_junit_xml(valid_xml)
+    by_id = {item.node_id: item for item in parsed}
+    assert by_id["mod::test_ok"].outcome == "passed"
+    assert by_id["mod::test_fail"].outcome == "failed"
+    assert by_id["mod::test_fail"].failure_kind == "assertion"
+    assert by_id["mod::test_skip"].outcome == "xfail"

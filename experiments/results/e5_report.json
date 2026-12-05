@@ -1,0 +1,97 @@
+{
+  "id": "1bda56e9-9349-4268-9cb8-fbfcf4a727e8",
+  "name": "E5 Offline Repeatability (5 Bundles x 5 Replays)",
+  "kind": "E5",
+  "config": {
+    "name": "E5 Offline Repeatability (5 Bundles x 5 Replays)",
+    "kind": "E5",
+    "seed": 42,
+    "repos": [
+      "shop_api"
+    ],
+    "tasks_per_repo": 10,
+    "replay_runs": 5,
+    "bundles_to_replay": 5,
+    "notes": "Export 5 certified bundles, verify SHA-256 manifests, and replay 5 times with no model access."
+  },
+  "config_hash": "51056e53ee46d04c5277542b1973bf84c7756e0e3cbdb60a42ada37474565d5e",
+  "policy_id": "forgebench-pilot-v1",
+  "policy_hash": "813392dab5e39a25100e930b52d59b0199e09832d98d110f4388a35d0b0b4e61",
+  "model_mode": "recorded",
+  "runner_mode": "trusted_local_subprocess",
+  "status": "COMPLETED",
+  "wall_seconds": 117.301,
+  "results": {
+    "bundles_tested": 5,
+    "runs_per_bundle": 5,
+    "all_reproducible": true,
+    "bundles": [
+      {
+        "task_id": "6f7f5492-1dcc-41df-b4eb-a60b6efbba55",
+        "family_id": "min-subtotal-promo-validation",
+        "public_zip_verified": true,
+        "public_zip_errors": [],
+        "runs": 5,
+        "manifest_verified": true,
+        "normalized_match": true,
+        "timing_min_seconds": 1.3571,
+        "timing_median_seconds": 1.3634,
+        "timing_max_seconds": 1.3993
+      },
+      {
+        "task_id": "9b290dc2-a740-4eae-b57e-c3d35b2f199f",
+        "family_id": "bulk-tier-discount",
+        "public_zip_verified": true,
+        "public_zip_errors": [],
+        "runs": 5,
+        "manifest_verified": true,
+        "normalized_match": true,
+        "timing_min_seconds": 1.3615,
+        "timing_median_seconds": 1.3644,
+        "timing_max_seconds": 1.3705
+      },
+      {
+        "task_id": "acda85ad-283a-4576-aea7-4946b23cb7d0",
+        "family_id": "cancel-restock-persistence",
+        "public_zip_verified": true,
+        "public_zip_errors": [],
+        "runs": 5,
+        "manifest_verified": true,
+        "normalized_match": true,
+        "timing_min_seconds": 1.3257,
+        "timing_median_seconds": 1.3316,
+        "timing_max_seconds": 1.3439
+      },
+      {
+        "task_id": "14e3af72-c16f-4db4-ad06-627f4460b5b5",
+        "family_id": "order-summary-api",
+        "public_zip_verified": true,
+        "public_zip_errors": [],
+        "runs": 5,
+        "manifest_verified": true,
+        "normalized_match": true,
+        "timing_min_seconds": 1.2953,
+        "timing_median_seconds": 1.2983,
+        "timing_max_seconds": 1.3932
+      },
+      {
+        "task_id": "60c332b7-7037-4176-b6ce-d4d20507543f",
+        "family_id": "tax-rounding-bug",
+        "public_zip_verified": true,
+        "public_zip_errors": [],
+        "runs": 5,
+        "manifest_verified": true,
+        "normalized_match": true,
+        "timing_min_seconds": 1.2866,
+        "timing_median_seconds": 1.2938,
+        "timing_max_seconds": 1.3066
+      }
+    ]
+  },
+  "caveats": [
+    "Recorded deterministic blueprints used where model_mode=recorded; not claimed to be live LLM generalization.",
+    "Small curated fixture sample sizes require caution before generalizing thresholds to arbitrary repositories."
+  ],
+  "created_at": "2026-12-05T07:21:02Z",
+  "report_hash": "b52cf538179c073b83674ef0487e6ebe86210abb55b6f2abf7eadad55130b62b"
+}

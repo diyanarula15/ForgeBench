@@ -1,0 +1,291 @@
+$ forge health
+{
+  "status": "ok",
+  "version": "0.1.0",
+  "python_version": "3.12.13",
+  "db_ok": true,
+  "artifact_dir": "/private/var/folders/p_/1l8t9w1n48q7fsz_10rbxf500000gn/T/tmpo842a8y1/data/artifacts",
+  "artifact_store_ok": true,
+  "runner_mode": "trusted_local_subprocess",
+  "runner_available": true,
+  "docker_available": false,
+  "model_mode": "recorded",
+  "live_model_configured": false,
+  "default_policy_id": "forgebench-pilot-v1",
+  "default_policy_hash": "813392dab5e39a25100e930b52d59b0199e09832d98d110f4388a35d0b0b4e61",
+  "remediation": []
+}
+
+$ forge policy inspect
+{
+  "policy_id": "forgebench-pilot-v1",
+  "schema_version": 1,
+  "policy_hash": "813392dab5e39a25100e930b52d59b0199e09832d98d110f4388a35d0b0b4e61"
+}
+
+$ forge repo add /var/folders/p_/1l8t9w1n48q7fsz_10rbxf500000gn/T/tmpo842a8y1/shop_api
+{
+  "repository": {
+    "id": "bcbe1a00-d7f7-4e14-85da-d97a400a5165",
+    "name": "shop_api",
+    "canonical_source": "/private/var/folders/p_/1l8t9w1n48q7fsz_10rbxf500000gn/T/tmpo842a8y1/shop_api",
+    "source_kind": "local_git",
+    "commit_sha": "766088f00f19537ce01d607a759c01621526e36d",
+    "tree_hash": "b4584f5329afccc6300e7b9cd93ff48d60d85fdefd9e3dff19a048c6941252a3",
+    "license": "MIT",
+    "adapter": "python_pytest",
+    "source_roots": [
+      "src"
+    ],
+    "import_status": "READY",
+    "env_id": "a0c0fda4-253b-4fec-b1f9-2bdcb3cb083f",
+    "snapshot_artifact_hash": "443cfb62c833708a2a42d1baa641c4df21fbbf54447da811bab04080121f8a48",
+    "graph_artifact_hash": "34c61292da5989e1497d201584c2499c835bedfe629453708a707a91f64fdd07",
+    "baseline_report_hash": "c164f3073f16d429c6a5ac6ff189179eb8aa442387f4f5b8a9ffded864a99e70",
+    "error_code": null,
+    "error_message": null,
+    "created_at": "2026-12-05T07:19:14Z"
+  },
+  "environment": {
+    "id": "a0c0fda4-253b-4fec-b1f9-2bdcb3cb083f",
+    "repository_id": "bcbe1a00-d7f7-4e14-85da-d97a400a5165",
+    "adapter_version": "python_pytest_v1",
+    "python_version": "3.12.13",
+    "platform": "Darwin-arm64",
+    "image_digest": null,
+    "lock_hash": "ab47a5de7aee6fce113044b0a9268911a92ba8714f9d3032e108d0991f2870c8",
+    "test_argv": [
+      "/Users/apple/Desktop/ForgeBench/.venv/bin/python3.12",
+      "-m",
+      "pytest",
+... [truncated]
+
+$ forge generate --repo bcbe1a00-d7f7-4e14-85da-d97a400a5165 --count 1 --category feature --seed 42
+{
+  "job_id": "4dd7040f-75ae-437a-93cb-e51951251167",
+  "status_url": "/v1/runs/808ed80c-1b2f-4ac0-8c9a-1ade517b8c08",
+  "run_id": "808ed80c-1b2f-4ac0-8c9a-1ade517b8c08",
+  "state": "COMPLETED",
+  "counts": {
+    "attempted": 1,
+    "certified": 1,
+    "rejected": 0,
+    "quarantined": 0,
+    "infra_error": 0,
+    "cancelled": 0
+  },
+  "budget_usage": {
+    "max_tokens": 250000,
+    "max_cost_usd": 10.0,
+    "max_calls": 300,
+    "used_tokens": 6860,
+    "used_cost_usd": 0.0,
+    "used_calls": 8
+  },
+  "tasks": [
+    {
+      "task_id": "2cbda1e5-4d3e-46be-9db2-5456d4c3159d",
+      "version": 1,
+      "family_id": "checkout-promotions",
+      "category": "feature",
+      "state": "CERTIFIED",
+      "certified": true,
+      "certificate_hash": "f5af1c17278845d9da695a51cc0b3c8f58021a97d805c8b6e2325a91a5ef6574",
+      "mutation_summary": {
+        "killed": 8,
+        "survived": 0,
+        "eligible": 8,
+        "mutation_score": 1.0,
+        "excluded": {
+          "invalid": 0,
+          "equivalent": 0,
+          "inconclusive": 0
+        },
+        "critical_survived": [],
+        "critical_inconclusive": [],
+        "per_requirement": {
+          "R02": {
+            "killed": 2,
+            "survived": 0,
+            "excluded": 0
+          },
+          "R03": {
+            "killed": 1,
+            "survived": 0,
+            "excluded": 0
+          },
+          "R01": {
+    
+... [truncated]
+
+$ forge task inspect 2cbda1e5-4d3e-46be-9db2-5456d4c3159d --version 1 --view public
+{
+  "scope": "public",
+  "task": {
+    "task_id": "2cbda1e5-4d3e-46be-9db2-5456d4c3159d",
+    "version": 1,
+    "run_id": "808ed80c-1b2f-4ac0-8c9a-1ade517b8c08",
+    "family_id": "checkout-promotions",
+    "repository_id": "bcbe1a00-d7f7-4e14-85da-d97a400a5165",
+    "env_id": "a0c0fda4-253b-4fec-b1f9-2bdcb3cb083f",
+    "category": "feature",
+    "difficulty_estimate": "medium",
+    "objective": "Apply promotional codes during checkout with expiry and single-use enforcement",
+    "contract_hash": "80978b8e8a10a9b3e4ff5116214939ce7d13b43cb49515e9b06633bdae75a886",
+    "state": "CERTIFIED",
+    "assurance_level": "lower_assurance_trusted_local",
+    "policy_id": "forgebench-pilot-v1",
+    "policy_hash": "813392dab5e39a25100e930b52d59b0199e09832d98d110f4388a35d0b0b4e61",
+    "certificate_hash": "f5af1c17278845d9da695a51cc0b3c8f58021a97d805c8b6e2325a91a5ef6574",
+    "repair_rounds": 1,
+    "comparator_tokens": 283,
+    "summary": {
+      "gates": [
+        {
+          "details": {
+            "isolation_mode": "trusted_local_subprocess",
+            "lock_hash": "ab47a5de7aee6fce113044b0a9268911a92ba8714f9d3032e108d0991f2870c8"
+          },
+          "evidence_hashes": [
+            "c164f3073f16d429c6a5ac6ff189179eb8aa442387f4f5b8a9ffded864a99e70"
+          ],
+          "gate_id": "G01",
+          "name": "environment",
+          "status": "PASS",
+          "summary": "Pinned pytho
+... [truncated]
+
+$ forge evaluate 2cbda1e5-4d3e-46be-9db2-5456d4c3159d --version 1 --patch /var/folders/p_/1l8t9w1n48q7fsz_10rbxf500000gn/T/tmpo842a8y1/clean.diff --label clean_minimal
+{
+  "evaluation": {
+    "applicability_mask": {
+      "complexity": "applicable",
+      "duplication": "applicable",
+      "maintainability": "applicable",
+      "minimality": "applicable",
+      "scope": "applicable",
+      "test_quality": "not_applicable"
+    },
+    "assurance_label": "lower_assurance_trusted_local",
+    "candidate_label": "clean_minimal",
+    "candidate_patch_hash": "80859867c3156b784a0de3b8a8ab9fc374dd07086ab101aba1628a1df5fa8134",
+    "composite_score": 100.0,
+    "created_at": "2026-12-05T07:19:56Z",
+    "functional_status": "PASS",
+    "harness_version": "forgebench_harness_v1",
+    "holdout_execution_hash": "0f0a639901271d0dc0fe6eab18364d409f3b9f6944a5e97a81c7b39eca438a13",
+    "id": "26794641-266c-4a5b-bfbc-20e1ec82d330",
+    "isolation_mode": "trusted_local_subprocess",
+    "performance": {
+      "applicable": true,
+      "candidate_median_ms": 1.1295,
+      "candidate_p95_ms": 1.7342,
+      "candidate_peak_rss_kb": 18563072,
+      "cv": 0.1596,
+      "memory_ratio": 0.9965,
+      "raw_samples_ms": [
+        1.1368,
+        1.7342,
+        1.133,
+        1.1945,
+        1.1262,
+        1.1229,
+        1.1328,
+        1.1231,
+        1.1241,
+        1.1217
+      ],
+      "reason": "timer_too_short_or_noisy_cv",
+      "reference_median_ms": 1.1214,
+      "reference_peak_rss_kb": 18628608,
+      "repetitions": 10,
+      "slowdown_ratio": 1.0072,
+      "s
+... [truncated]
+
+$ forge evaluate 2cbda1e5-4d3e-46be-9db2-5456d4c3159d --version 1 --patch /var/folders/p_/1l8t9w1n48q7fsz_10rbxf500000gn/T/tmpo842a8y1/bloated.diff --label bloated_wrapper
+{
+  "evaluation": {
+    "applicability_mask": {
+      "complexity": "applicable",
+      "duplication": "applicable",
+      "maintainability": "applicable",
+      "minimality": "applicable",
+      "scope": "applicable",
+      "test_quality": "not_applicable"
+    },
+    "assurance_label": "lower_assurance_trusted_local",
+    "candidate_label": "bloated_wrapper",
+    "candidate_patch_hash": "e6eba4f0a56b076d973097ed12bdc8d987a9cb307608483da53a7390a9040a06",
+    "composite_score": 64.77,
+    "created_at": "2026-12-05T07:20:00Z",
+    "functional_status": "PASS",
+    "harness_version": "forgebench_harness_v1",
+    "holdout_execution_hash": "d5fa95016d7d9c29afb866410e472855a222d1cabcacbe7db47f4e067b04ed28",
+    "id": "a680070f-ebe6-4e07-9709-51fbfae75f3e",
+    "isolation_mode": "trusted_local_subprocess",
+    "performance": {
+      "applicable": true,
+      "candidate_median_ms": 1.2525,
+      "candidate_p95_ms": 2.0642,
+      "candidate_peak_rss_kb": 18776064,
+      "cv": 0.1919,
+      "memory_ratio": 1.0187,
+      "raw_samples_ms": [
+        2.0642,
+        1.2695,
+        1.2603,
+        1.2496,
+        1.2537,
+        1.249,
+        1.2499,
+        1.2483,
+        1.2555,
+        1.2512
+      ],
+      "reason": "timer_too_short_or_noisy_cv",
+      "reference_median_ms": 1.1203,
+      "reference_peak_rss_kb": 18432000,
+      "repetitions": 10,
+      "slowdown_ratio": 1.118,
+      "
+... [truncated]
+
+$ forge export 2cbda1e5-4d3e-46be-9db2-5456d4c3159d --version 1 --view public --out /var/folders/p_/1l8t9w1n48q7fsz_10rbxf500000gn/T/tmpo842a8y1/public_bundle.zip
+{
+  "out": "/var/folders/p_/1l8t9w1n48q7fsz_10rbxf500000gn/T/tmpo842a8y1/public_bundle.zip",
+  "view": "public",
+  "bytes": 16038
+}
+
+$ forge replay 2cbda1e5-4d3e-46be-9db2-5456d4c3159d --version 1 --runs 5
+{
+  "replay": {
+    "id": "651bce75-371e-44da-8164-8511e3926249",
+    "task_id": "2cbda1e5-4d3e-46be-9db2-5456d4c3159d",
+    "task_version": 1,
+    "requested_runs": 5,
+    "manifest_verified": true,
+    "manifest_errors": [],
+    "normalized_match": true,
+    "isolation_mode": "trusted_local_subprocess",
+    "assurance_label": "lower_assurance_trusted_local",
+    "policy_hash": "813392dab5e39a25100e930b52d59b0199e09832d98d110f4388a35d0b0b4e61",
+    "runs": [
+      {
+        "run_index": 1,
+        "base_outcomes": {
+          "tests.test_generated_promotions::test_i01_no_promo_preserves_behavior": "passed",
+          "tests.test_generated_promotions::test_r01_property_discount_bounds": "failed",
+          "tests.test_generated_promotions::test_r01_rounding_half_up": "failed",
+          "tests.test_generated_promotions::test_r01_valid_promo_reduces_subtotal": "failed",
+          "tests.test_generated_promotions::test_r02_unknown_code_rejected_without_mutation": "failed",
+          "tests.test_generated_promotions::test_r03_single_use_redeemed_once": "failed"
+        },
+        "reference_outcomes": {
+          "reference_a": {
+            "tests.test_generated_promotions::test_i01_no_promo_preserves_behavior": "passed",
+            "tests.test_generated_promotions::test_r01_property_discount_bounds": "passed",
+            "tests.test_generated_promotions::test_r01_rounding_half
+... [truncated]
+

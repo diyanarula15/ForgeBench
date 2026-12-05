@@ -1,0 +1,6 @@
+experiment_id,kind,task_id,family_id,public_zip_verified,public_zip_errors,runs,manifest_verified,normalized_match,timing_min_seconds,timing_median_seconds,timing_max_seconds
+1bda56e9-9349-4268-9cb8-fbfcf4a727e8,E5,6f7f5492-1dcc-41df-b4eb-a60b6efbba55,min-subtotal-promo-validation,True,[],5,True,True,1.3571,1.3634,1.3993
+1bda56e9-9349-4268-9cb8-fbfcf4a727e8,E5,9b290dc2-a740-4eae-b57e-c3d35b2f199f,bulk-tier-discount,True,[],5,True,True,1.3615,1.3644,1.3705
+1bda56e9-9349-4268-9cb8-fbfcf4a727e8,E5,acda85ad-283a-4576-aea7-4946b23cb7d0,cancel-restock-persistence,True,[],5,True,True,1.3257,1.3316,1.3439
+1bda56e9-9349-4268-9cb8-fbfcf4a727e8,E5,14e3af72-c16f-4db4-ad06-627f4460b5b5,order-summary-api,True,[],5,True,True,1.2953,1.2983,1.3932
+1bda56e9-9349-4268-9cb8-fbfcf4a727e8,E5,60c332b7-7037-4176-b6ce-d4d20507543f,tax-rounding-bug,True,[],5,True,True,1.2866,1.2938,1.3066

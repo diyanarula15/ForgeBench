@@ -1,0 +1,7 @@
+experiment_id,kind,ablation,run_id,attempted,certified,rejected,quarantined,arena_repairs,yield
+7608f285-0d9c-4be1-92b6-58d2a3115b0b,E3,full_factory,ce0f88ff-884c-41ef-b87a-9e7db0c96127,10,7,2,1,1,0.7
+7608f285-0d9c-4be1-92b6-58d2a3115b0b,E3,no_mutation,f58ea828-ce2a-4a3c-a89b-75c8b8368088,10,7,2,1,0,0.7
+7608f285-0d9c-4be1-92b6-58d2a3115b0b,E3,no_reference_b,5a539f9c-e5db-4f63-8954-1b72061e999c,10,7,2,1,1,0.7
+7608f285-0d9c-4be1-92b6-58d2a3115b0b,E3,no_holdout,722e25ab-2dbf-42d8-9bf9-567c23c80d90,10,8,2,0,1,0.8
+7608f285-0d9c-4be1-92b6-58d2a3115b0b,E3,no_diversity,052f148f-bc5b-409f-90bd-da225cb22886,10,8,1,1,2,0.8
+7608f285-0d9c-4be1-92b6-58d2a3115b0b,E3,no_quality,48e8642d-80df-45a3-bc0a-ae814ee0d917,10,7,2,1,1,0.7

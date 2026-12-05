@@ -16,3 +16,5 @@ frontend/dist/
 .DS_Store
 .env
 .env.local
+
+*.tsbuildinfo
