@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -52,11 +53,31 @@ def select_opportunities(
     if not allowed_cats:
         allowed_cats = [TaskCategory.FEATURE]
 
+    # Map each production file to its public symbols and incoming test references.
+    syms_by_file: dict[str, list[str]] = {}
+    for sym in graph.symbols:
+        if sym.kind in {"function", "method", "class"} and not sym.is_test and sym.is_public:
+            syms_by_file.setdefault(sym.path, []).append(f"{sym.path}:{sym.qualified_name}")
+
+    auxiliary_dirs = {
+        "scripts",
+        "docs",
+        "doc",
+        "benchmark",
+        "benchmarks",
+        "fuzzer",
+        "profiler",
+        "examples",
+    }
     prod_modules = sorted(
         (
             sym
             for sym in graph.symbols
-            if sym.kind == "module" and not sym.is_test and not sym.path.endswith("__init__.py")
+            if sym.kind == "module"
+            and not sym.is_test
+            and sym.path != "setup.py"
+            and not ({part.lower() for part in Path(sym.path).parts[:-1]} & auxiliary_dirs)
+            and (not sym.path.endswith("__init__.py") or bool(syms_by_file.get(sym.path)))
         ),
         key=lambda sym: sym.path,
     )
@@ -65,12 +86,6 @@ def select_opportunities(
             (sym for sym in graph.symbols if sym.kind == "module" and not sym.is_test),
             key=lambda sym: sym.path,
         )
-
-    # Map each production file to its public symbols and incoming test references.
-    syms_by_file: dict[str, list[str]] = {}
-    for sym in graph.symbols:
-        if sym.kind in {"function", "method", "class"} and not sym.is_test and sym.is_public:
-            syms_by_file.setdefault(sym.path, []).append(f"{sym.path}:{sym.qualified_name}")
 
     test_refs_by_file: dict[str, int] = {}
     for edge in graph.edges:

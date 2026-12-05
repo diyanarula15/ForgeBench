@@ -307,6 +307,50 @@ def _function_metrics(source: str) -> dict[str, tuple[int, int, int, int, int]]:
     return metrics
 
 
+def _is_simple_flat_raise_guard(stmt: ast.stmt) -> bool:
+    """Return True for a flat top-level single-exit validation guard (`if <cond>: raise ...`)."""
+    if not isinstance(stmt, ast.If) or stmt.orelse:
+        return False
+    if len(stmt.body) != 1 or not isinstance(stmt.body[0], ast.Raise):
+        return False
+    # Reject complex compound boolean expressions or comprehensions masquerading as a guard.
+    for sub in ast.walk(stmt.test):
+        if isinstance(sub, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp, ast.Lambda)):
+            return False
+        if isinstance(sub, ast.BoolOp) and len(sub.values) > 2:
+            return False
+    return True
+
+
+def _count_added_entry_raise_guards(
+    source: str,
+    added_lines: set[int],
+) -> dict[str, int]:
+    """Count newly added flat top-level entry validation guards per function (capped at 2)."""
+    if not source.strip() or not added_lines:
+        return {}
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return {}
+
+    counts: dict[str, int] = {}
+    loop_or_try = (ast.For, ast.AsyncFor, ast.While, ast.Try)
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        guards = 0
+        for stmt in node.body:
+            if isinstance(stmt, loop_or_try):
+                # Stop counting once core loop/exception orchestration begins.
+                break
+            if stmt.lineno in added_lines and _is_simple_flat_raise_guard(stmt):
+                guards += 1
+        if guards > 0:
+            counts[node.name] = min(guards, 2)
+    return counts
+
+
 def run_radon_complexity_and_size_delta(
     base_sources: dict[str, str],
     patched_sources: dict[str, str],
@@ -327,6 +371,7 @@ def run_radon_complexity_and_size_delta(
         before_map = _function_metrics(base_sources.get(rel_path, ""))
         after_map = _function_metrics(after_src)
         added_lines = added_lines_by_file.get(rel_path, set())
+        entry_guards = _count_added_entry_raise_guards(after_src, added_lines)
 
         for sym_name, (cc, nesting, exec_lines, start, end) in sorted(after_map.items()):
             sym_range = set(range(start, end + 1))
@@ -336,7 +381,13 @@ def run_radon_complexity_and_size_delta(
             touched_symbols += 1
 
             prev_cc, prev_nest, prev_lines, _, _ = before_map.get(sym_name, (0, 0, 0, 0, 0))
-            cc_worsened = cc > cc_limit and cc > prev_cc
+            # Distinguish up to 2 flat top-level entry validation guards added to an existing function
+            # with zero added nesting depth from genuine unnecessary branching complexity.
+            guard_credit = (
+                entry_guards.get(sym_name, 0) if (prev_cc > 0 and nesting <= prev_nest) else 0
+            )
+            effective_cc = cc - guard_credit
+            cc_worsened = effective_cc > cc_limit and effective_cc > prev_cc
             nest_worsened = nesting > nesting_limit and nesting > prev_nest
             if cc_worsened or nest_worsened:
                 flagged_complexity_symbols += 1

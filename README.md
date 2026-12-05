@@ -9,7 +9,7 @@ ForgeBench manufactures repository-specific coding challenges, validates their b
 Prerequisites: Python 3.11+ (tested on Python 3.12.13), Git, Node.js 20+ (optional for the web dashboard), and Docker/Colima VM for `docker_vm_isolated` mode.
 
 ```sh
-./setup.sh
+./setup.sh           # add --dev to install pytest, mypy, and playwright for browser E2E
 ./start.sh
 ```
 
@@ -38,13 +38,15 @@ Prerequisites: Python 3.11+ (tested on Python 3.12.13), Git, Node.js 20+ (option
 When an OpenAI-compatible API key is exported in `FORGEBENCH_MODEL_API_KEY`, run live unseen-repository generation (Phase 9A) or multi-model comparative patch evaluation (Phase 9D) inside Docker VM isolation:
 
 ```sh
-# 9A: Live task generation across unseen repos (ledger_core, cronparse, kvcache)
+# 10C: Live task generation across 3 pinned external public GitHub repos (15 proposals)
 .venv/bin/python experiments/run_live_llm_pilot.py \
-  --mode 9a --models gpt-4o --base-url https://api.openai.com/v1 --isolation docker_vm_isolated
+  --mode 10c --models gpt-4o --repos-manifest experiments/external_repos_manifest.json \
+  --tasks 15 --base-url https://api.openai.com/v1 --isolation docker_vm_isolated
 
-# 9D: Comparative evaluation across models on certified tasks under identical constraints
+# 10D: Comparative 3-model evaluation on 10 certified tasks under identical constraints
 .venv/bin/python experiments/run_live_llm_pilot.py \
-  --mode 9d --models model-a,model-b,model-c --base-url https://api.openai.com/v1 --isolation docker_vm_isolated
+  --mode 10d --models model-a,model-b,model-c --tasks 10 \
+  --base-url https://api.openai.com/v1 --isolation docker_vm_isolated
 ```
 
 The runner fails closed (exit code 2) if the configured API key environment variable is unset and never synthesizes remote model outputs.
@@ -65,6 +67,7 @@ The runner fails closed (exit code 2) if the configured API key environment vari
 
 - Pilot E1-E5 outputs, CSV/JSONL exports, verified public bundle sample, and CLI transcript: [experiments/results/REPORT.md](experiments/results/REPORT.md).
 - Real-world validation and hardening audit (Phase 9A-9H: 3 unseen repositories + live HTTP/dynamic Arena, 8/8 real Docker VM sandbox isolation tests, 64-patch blind clean-code holdout, independent two-arm fairness audit, real headless Chromium browser E2E across all 11 screens, and 10-point architecture audit): [experiments/results/PHASE9_AUDIT_REPORT.md](experiments/results/PHASE9_AUDIT_REPORT.md).
+- External validity report (Phase 10B independent GitHub repos `tomli`/`python-tabulate`/`more-itertools`, 10E fresh 30-patch external quality holdout + principled `CQ13` guard distinction, 10F measured Docker VM benchmarks, 10G dev dependency group + expanded frontend tests, and explicit `BLOCKED` status for 10A/10C/10D live LLM execution pending API credentials): [experiments/results/PHASE10_EXTERNAL_VALIDITY_REPORT.md](experiments/results/PHASE10_EXTERNAL_VALIDITY_REPORT.md) and [experiments/external_repos_manifest.json](experiments/external_repos_manifest.json).
 
 ## Specification Document Set
 

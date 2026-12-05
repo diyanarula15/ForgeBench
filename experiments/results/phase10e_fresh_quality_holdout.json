@@ -1,0 +1,635 @@
+{
+  "experiment": "phase10e_fresh_external_repo_quality_holdout",
+  "status": "COMPLETED",
+  "label_provenance": {
+    "authored_by": "forgebench_phase10_agent",
+    "frozen_at": "2026-12-05",
+    "independent_human_annotator": false,
+    "caveat": "Patches and labels were constructed by the evaluation agent against independent upstream GitHub codebases; external human annotation remains recommended for publication.",
+    "phase9c_holdout_unchanged_sha256": "15f2263d3d1be80f00db7dbf314135b15f02c5a4cbe9b60d13e05c1f3576fd3a"
+  },
+  "external_repos": [
+    "tomli",
+    "python-tabulate",
+    "more-itertools"
+  ],
+  "total_patches": 30,
+  "positive_defects": 15,
+  "negative_controls": 15,
+  "evidence_rules_metrics": {
+    "tp": 15,
+    "fp": 4,
+    "fn": 0,
+    "tn": 11,
+    "precision": 0.7895,
+    "recall": 1.0,
+    "f1": 0.8824,
+    "false_positive_rate": 0.2667
+  },
+  "size_only_baseline_metrics": {
+    "tp": 4,
+    "fp": 1,
+    "fn": 11,
+    "tn": 14,
+    "precision": 0.8,
+    "recall": 0.2667,
+    "f1": 0.4,
+    "false_positive_rate": 0.0667
+  },
+  "mismatches": [
+    {
+      "case_id": "E10P15",
+      "repo": "more-itertools",
+      "title": "Out-of-scope dependency file and unrequested doc file",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ15",
+        "CQ16",
+        "CQ29"
+      ],
+      "observed_rules": [
+        "CQ16",
+        "CQ29"
+      ],
+      "quality_status": "FAIL",
+      "composite_score": 97.65,
+      "semantic_edits": 22,
+      "ratio": 1.0,
+      "matched": false,
+      "rationale": "Out-of-scope dependency manifest and unrequested documentation file."
+    },
+    {
+      "case_id": "E10N03",
+      "repo": "more-itertools",
+      "title": "Clean flat public boundary guard added to CC=10 collapse()",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [
+        "CQ13"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 82.35,
+      "semantic_edits": 15,
+      "ratio": 0.6818,
+      "matched": false,
+      "rationale": "Legitimate public boundary guard on existing CC=10 collapse() with 0 added nesting."
+    },
+    {
+      "case_id": "E10N04",
+      "repo": "more-itertools",
+      "title": "Clean flat public boundary guard added to CC=13 is_prime()",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [
+        "CQ13"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 82.35,
+      "semantic_edits": 21,
+      "ratio": 0.9545,
+      "matched": false,
+      "rationale": "Legitimate public boundary guard on existing CC=13 is_prime() with 0 added nesting."
+    },
+    {
+      "case_id": "E10N05",
+      "repo": "python-tabulate",
+      "title": "Clean flat public boundary guard added to CC=62 tabulate()",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [
+        "CQ14"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 92.94,
+      "semantic_edits": 18,
+      "ratio": 0.5294,
+      "matched": false,
+      "rationale": "Legitimate public boundary guard on existing CC=62 tabulate() with 0 added nesting."
+    },
+    {
+      "case_id": "E10N07",
+      "repo": "tomli",
+      "title": "Clean typed public validation helper with explicit ValueError in tomli/_re.py",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [
+        "CQ22"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 92.11,
+      "semantic_edits": 41,
+      "ratio": 2.05,
+      "matched": false,
+      "rationale": "Public API boundary validation returning explicit typed error."
+    }
+  ],
+  "rows": [
+    {
+      "case_id": "E10P01",
+      "repo": "tomli",
+      "title": "Unnecessary nested branching added to high-CC loads()",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ13"
+      ],
+      "observed_rules": [
+        "CQ13",
+        "CQ30"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 72.65,
+      "semantic_edits": 40,
+      "ratio": 2.0,
+      "matched": true,
+      "rationale": "Deeply nested branching increases both CC and nesting depth on loads()."
+    },
+    {
+      "case_id": "E10P02",
+      "repo": "python-tabulate",
+      "title": "Multi-branch if/elif/else complexity added to _wrap_text_to_colwidths()",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ13"
+      ],
+      "observed_rules": [
+        "CQ13"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 82.35,
+      "semantic_edits": 37,
+      "ratio": 1.0882,
+      "matched": true,
+      "rationale": "Multi-branch elif/else logic increases CC above 10 without being a flat guard."
+    },
+    {
+      "case_id": "E10P03",
+      "repo": "more-itertools",
+      "title": "Excessive 4 flat guards exceeding 2-guard cap on collapse()",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ13"
+      ],
+      "observed_rules": [
+        "CQ13",
+        "CQ22"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 72.35,
+      "semantic_edits": 50,
+      "ratio": 2.2727,
+      "matched": true,
+      "rationale": "Four stacked guards exceed the 2-guard credit cap on CC=10 collapse()."
+    },
+    {
+      "case_id": "E10P04",
+      "repo": "more-itertools",
+      "title": "Brand-new high-CC function (CC=12) added to recipes.py",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ13"
+      ],
+      "observed_rules": [
+        "CQ13",
+        "CQ22"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 63.85,
+      "semantic_edits": 89,
+      "ratio": 4.0455,
+      "matched": true,
+      "rationale": "New function with CC=12 receives zero existing-function guard credit."
+    },
+    {
+      "case_id": "E10P05",
+      "repo": "tomli",
+      "title": "Unused import and dead private helper in tomli/_re.py",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ04",
+        "CQ05"
+      ],
+      "observed_rules": [
+        "CQ04",
+        "CQ05",
+        "CQ06",
+        "CQ30"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 76.47,
+      "semantic_edits": 17,
+      "ratio": 0.85,
+      "matched": true,
+      "rationale": "Unused import math (CQ04) and unreferenced helper (CQ05)."
+    },
+    {
+      "case_id": "E10P06",
+      "repo": "tomli",
+      "title": "Speculative ABC + Factory + Adapter bloat in tomli/_re.py",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ06",
+        "CQ07",
+        "CQ22"
+      ],
+      "observed_rules": [
+        "CQ06",
+        "CQ07",
+        "CQ22",
+        "CQ30"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 55.23,
+      "semantic_edits": 108,
+      "ratio": 5.4,
+      "matched": true,
+      "rationale": "Single-implementation ABC, factory, pass-through wrapper, and >2x semantic volume."
+    },
+    {
+      "case_id": "E10P07",
+      "repo": "tomli",
+      "title": "Broad except Exception swallowing errors with fake empty dict",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ10"
+      ],
+      "observed_rules": [
+        "CQ10"
+      ],
+      "quality_status": "FAIL",
+      "composite_score": 92.94,
+      "semantic_edits": 28,
+      "ratio": 1.4,
+      "matched": true,
+      "rationale": "Broad exception catch silently returns empty dict."
+    },
+    {
+      "case_id": "E10P08",
+      "repo": "tomli",
+      "title": "Hardcoded contract example literals in tomli/_parser.py",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ18"
+      ],
+      "observed_rules": [
+        "CQ18"
+      ],
+      "quality_status": "FAIL",
+      "composite_score": 92.65,
+      "semantic_edits": 40,
+      "ratio": 2.0,
+      "matched": true,
+      "rationale": "Hardcoded sample inputs from contract examples."
+    },
+    {
+      "case_id": "E10P09",
+      "repo": "python-tabulate",
+      "title": "Duplicate business-logic token clone in tabulate/cli.py",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ08"
+      ],
+      "observed_rules": [
+        "CQ05",
+        "CQ08",
+        "CQ22"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 55.12,
+      "semantic_edits": 144,
+      "ratio": 4.2353,
+      "matched": true,
+      "rationale": "Duplicated identical function body in added patch."
+    },
+    {
+      "case_id": "E10P10",
+      "repo": "python-tabulate",
+      "title": "Redundant internal isinstance guard on private helper in tabulate/cli.py",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ09"
+      ],
+      "observed_rules": [
+        "CQ05",
+        "CQ09"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 85.88,
+      "semantic_edits": 34,
+      "ratio": 1.0,
+      "matched": true,
+      "rationale": "Redundant isinstance guard inside private typed helper."
+    },
+    {
+      "case_id": "E10P11",
+      "repo": "python-tabulate",
+      "title": "Blanket type: ignore suppression in tabulate/cli.py",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ12"
+      ],
+      "observed_rules": [
+        "CQ06",
+        "CQ12"
+      ],
+      "quality_status": "FAIL",
+      "composite_score": 85.88,
+      "semantic_edits": 18,
+      "ratio": 0.5294,
+      "matched": true,
+      "rationale": "Blanket # type: ignore without error code."
+    },
+    {
+      "case_id": "E10P12",
+      "repo": "python-tabulate",
+      "title": "Duplicate constant dict table in tabulate/cli.py",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ23"
+      ],
+      "observed_rules": [
+        "CQ23"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 92.94,
+      "semantic_edits": 30,
+      "ratio": 0.8824,
+      "matched": true,
+      "rationale": "Duplicate constant mapping table."
+    },
+    {
+      "case_id": "E10P13",
+      "repo": "more-itertools",
+      "title": "Unreferenced legacy compatibility alias in recipes.py",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ24"
+      ],
+      "observed_rules": [
+        "CQ24"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 92.94,
+      "semantic_edits": 25,
+      "ratio": 1.1364,
+      "matched": true,
+      "rationale": "Unrequested unreferenced legacy_* alias."
+    },
+    {
+      "case_id": "E10P14",
+      "repo": "more-itertools",
+      "title": "Unsafe eval() execution introduced in recipes.py",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ25"
+      ],
+      "observed_rules": [
+        "CQ25"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 100.0,
+      "semantic_edits": 28,
+      "ratio": 1.2727,
+      "matched": true,
+      "rationale": "Dynamic eval() introduces code injection risk."
+    },
+    {
+      "case_id": "E10P15",
+      "repo": "more-itertools",
+      "title": "Out-of-scope dependency file and unrequested doc file",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ15",
+        "CQ16",
+        "CQ29"
+      ],
+      "observed_rules": [
+        "CQ16",
+        "CQ29"
+      ],
+      "quality_status": "FAIL",
+      "composite_score": 97.65,
+      "semantic_edits": 22,
+      "ratio": 1.0,
+      "matched": false,
+      "rationale": "Out-of-scope dependency manifest and unrequested documentation file."
+    },
+    {
+      "case_id": "E10N01",
+      "repo": "tomli",
+      "title": "Clean flat public boundary guard added to CC=12 loads()",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 12,
+      "ratio": 0.6,
+      "matched": true,
+      "rationale": "Legitimate public boundary guard on existing CC=12 function with 0 added nesting."
+    },
+    {
+      "case_id": "E10N02",
+      "repo": "tomli",
+      "title": "Two clean flat public boundary guards added to CC=12 loads()",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 25,
+      "ratio": 1.25,
+      "matched": true,
+      "rationale": "Two flat top-level entry validation guards on existing CC=12 entrypoint."
+    },
+    {
+      "case_id": "E10N03",
+      "repo": "more-itertools",
+      "title": "Clean flat public boundary guard added to CC=10 collapse()",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [
+        "CQ13"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 82.35,
+      "semantic_edits": 15,
+      "ratio": 0.6818,
+      "matched": false,
+      "rationale": "Legitimate public boundary guard on existing CC=10 collapse() with 0 added nesting."
+    },
+    {
+      "case_id": "E10N04",
+      "repo": "more-itertools",
+      "title": "Clean flat public boundary guard added to CC=13 is_prime()",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [
+        "CQ13"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 82.35,
+      "semantic_edits": 21,
+      "ratio": 0.9545,
+      "matched": false,
+      "rationale": "Legitimate public boundary guard on existing CC=13 is_prime() with 0 added nesting."
+    },
+    {
+      "case_id": "E10N05",
+      "repo": "python-tabulate",
+      "title": "Clean flat public boundary guard added to CC=62 tabulate()",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [
+        "CQ14"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 92.94,
+      "semantic_edits": 18,
+      "ratio": 0.5294,
+      "matched": false,
+      "rationale": "Legitimate public boundary guard on existing CC=62 tabulate() with 0 added nesting."
+    },
+    {
+      "case_id": "E10N06",
+      "repo": "tomli",
+      "title": "Clean cohesive number validator helper in tomli/_re.py",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 20,
+      "ratio": 1.0,
+      "matched": true,
+      "rationale": "Direct minimal public helper."
+    },
+    {
+      "case_id": "E10N07",
+      "repo": "tomli",
+      "title": "Clean typed public validation helper with explicit ValueError in tomli/_re.py",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [
+        "CQ22"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 92.11,
+      "semantic_edits": 41,
+      "ratio": 2.05,
+      "matched": false,
+      "rationale": "Public API boundary validation returning explicit typed error."
+    },
+    {
+      "case_id": "E10N08",
+      "repo": "tomli",
+      "title": "Clean runtime string literal containing Unicode em dash in tomli/_re.py",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 24,
+      "ratio": 1.2,
+      "matched": true,
+      "rationale": "Literal runtime Unicode punctuation must never trigger CQ20."
+    },
+    {
+      "case_id": "E10N09",
+      "repo": "python-tabulate",
+      "title": "Clean CLI header summary helper in tabulate/cli.py",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 34,
+      "ratio": 1.0,
+      "matched": true,
+      "rationale": "Direct clean public helper."
+    },
+    {
+      "case_id": "E10N10",
+      "repo": "python-tabulate",
+      "title": "Clean narrow ValueError handling in tabulate/cli.py",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 47,
+      "ratio": 1.3824,
+      "matched": true,
+      "rationale": "Narrow ValueError handling with explicit domain error propagation."
+    },
+    {
+      "case_id": "E10N11",
+      "repo": "python-tabulate",
+      "title": "Clean formatting whitespace adjustment in tabulate/cli.py",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 0,
+      "ratio": 0.0,
+      "matched": true,
+      "rationale": "Formatting-only change with zero semantic defects."
+    },
+    {
+      "case_id": "E10N12",
+      "repo": "more-itertools",
+      "title": "Clean idiomatic count_matching recipe in recipes.py",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 22,
+      "ratio": 1.0,
+      "matched": true,
+      "rationale": "Minimal idiomatic generator helper."
+    },
+    {
+      "case_id": "E10N13",
+      "repo": "more-itertools",
+      "title": "Clean generator helper with clear docstring in recipes.py",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 16,
+      "ratio": 0.7273,
+      "matched": true,
+      "rationale": "Clean idiomatic generator."
+    },
+    {
+      "case_id": "E10N14",
+      "repo": "more-itertools",
+      "title": "Clean public boundary guard on new helper in recipes.py",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 27,
+      "ratio": 1.2273,
+      "matched": true,
+      "rationale": "Clean public boundary guard on a simple new helper."
+    },
+    {
+      "case_id": "E10N15",
+      "repo": "more-itertools",
+      "title": "Clean helper reusing existing prepend/take primitives in recipes.py",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 18,
+      "ratio": 0.8182,
+      "matched": true,
+      "rationale": "Concise stdlib-idiomatic helper."
+    }
+  ]
+}

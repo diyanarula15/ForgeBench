@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from pathlib import Path
 from typing import Literal, TypeVar
 
@@ -227,6 +228,8 @@ class ModelProvenance(BaseModel):
     tokens_in: int
     tokens_out: int
     estimated_cost_usd: float
+    latency_ms: float = 0.0
+    retry_count: int = 0
 
 
 T = TypeVar("T", bound=BaseModel)
@@ -304,8 +307,10 @@ class ModelClient:
                 status_code=400,
             )
 
+        t0 = time.monotonic()
+        retry_count = 0
         if self.mode == "live":
-            raw_obj, tokens_in, tokens_out, cost = self._call_live_provider(
+            raw_obj, tokens_in, tokens_out, cost, retry_count = self._call_live_provider(
                 role=role,
                 schema=schema,
                 prompt_str=prompt_str,
@@ -317,6 +322,7 @@ class ModelClient:
                 schema=schema,
                 allowed_context=allowed_context,
             )
+        latency_ms = round((time.monotonic() - t0) * 1000.0, 2)
 
         budget.consume(tokens_in, tokens_out, cost)
         validated = self.validate_untrusted_output(
@@ -338,6 +344,8 @@ class ModelClient:
             tokens_in=tokens_in,
             tokens_out=tokens_out,
             estimated_cost_usd=cost,
+            latency_ms=latency_ms,
+            retry_count=retry_count,
         )
         self.access_log.append(prov)
         return ModelResult[T](output=validated, provenance=prov)
@@ -402,7 +410,8 @@ class ModelClient:
         schema: type[T],
         prompt_str: str,
         seed: int,
-    ) -> tuple[object, int, int, float]:
+        max_retries: int = 2,
+    ) -> tuple[object, int, int, float, int]:
         api_key = os.environ.get(self.api_key_env, "").strip()
         if not api_key:
             raise ForgeBenchError(
@@ -450,42 +459,69 @@ class ModelClient:
             f"{role_guidance[role]} Return ONLY valid JSON conforming strictly to this JSON Schema "
             f"({schema.__name__}): {schema_json}"
         )
+        retryable_statuses = {429, 500, 502, 503, 504}
+        payload = {
+            "model": self.model_name,
+            "seed": seed,
+            "temperature": 0.0,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": system_msg},
+                {"role": "user", "content": prompt_str},
+            ],
+        }
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+        resp: httpx.Response | None = None
+        retries_used = 0
+        with httpx.Client(timeout=120.0) as client:
+            for attempt in range(max_retries + 1):
+                try:
+                    resp = client.post(endpoint, headers=headers, json=payload)
+                except (httpx.TimeoutException, httpx.ConnectError) as exc:
+                    if attempt < max_retries:
+                        retries_used += 1
+                        time.sleep(0.25 * (attempt + 1))
+                        continue
+                    raise ForgeBenchError(
+                        ErrorCode.EXECUTION_FAILED,
+                        f"Live model provider transport error after {retries_used} retries: {type(exc).__name__}",
+                        status_code=502,
+                    ) from exc
+                if resp.status_code in retryable_statuses and attempt < max_retries:
+                    retries_used += 1
+                    time.sleep(0.25 * (attempt + 1))
+                    continue
+                break
+
+        assert resp is not None
+        if resp.status_code >= 400:
+            raise ForgeBenchError(
+                ErrorCode.EXECUTION_FAILED,
+                f"Live model provider returned HTTP {resp.status_code}",
+                status_code=502,
+                safe_details={"http_status": resp.status_code, "retry_count": retries_used},
+            )
         try:
-            with httpx.Client(timeout=120.0) as client:
-                resp = client.post(
-                    endpoint,
-                    headers={
-                        "Authorization": f"Bearer {api_key}",
-                        "Content-Type": "application/json",
-                    },
-                    json={
-                        "model": self.model_name,
-                        "seed": seed,
-                        "temperature": 0.0,
-                        "response_format": {"type": "json_object"},
-                        "messages": [
-                            {"role": "system", "content": system_msg},
-                            {"role": "user", "content": prompt_str},
-                        ],
-                    },
-                )
-            if resp.status_code >= 400:
-                raise ForgeBenchError(
-                    ErrorCode.EXECUTION_FAILED,
-                    f"Live model provider returned HTTP {resp.status_code}",
-                    status_code=502,
-                )
             data = resp.json()
             content = str(data["choices"][0]["message"]["content"]).strip()
             if content.startswith("```"):
                 content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content, flags=re.IGNORECASE)
             parsed = json.loads(content)
-            usage = data.get("usage", {})
+            usage = data.get("usage", {}) if isinstance(data, dict) else {}
             t_in = int(usage.get("prompt_tokens", len(prompt_str) // 4))
             t_out = int(usage.get("completion_tokens", len(content) // 4))
-            cost = round((t_in * 0.000001) + (t_out * 0.000003), 6)
-            return parsed, t_in, t_out, cost
-        except (httpx.HTTPError, KeyError, json.JSONDecodeError) as exc:
+            reported_cost = usage.get("cost") if isinstance(usage, dict) else None
+            if reported_cost is None and isinstance(usage, dict):
+                reported_cost = usage.get("total_cost")
+            if isinstance(reported_cost, (int, float)) and reported_cost >= 0:
+                cost = round(float(reported_cost), 6)
+            else:
+                cost = round((t_in * 0.000001) + (t_out * 0.000003), 6)
+            return parsed, t_in, t_out, cost, retries_used
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
             raise ForgeBenchError(
                 ErrorCode.MODEL_SCHEMA_INVALID,
                 f"Live model provider response failed parsing: {type(exc).__name__}",

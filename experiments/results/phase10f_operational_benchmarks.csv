@@ -1,0 +1,4 @@
+repo,upstream_tests,import_and_baseline_wall_seconds,ast_graph_build_seconds,opportunity_discovery_seconds,docker_replay_min_seconds,docker_replay_median_seconds,docker_replay_max_seconds,docker_replay_exact_match_5x,artifact_store_delta_bytes,snapshot_archive_bytes
+tomli,17,5.113,0.112,0.0004,2.374,2.431,2.475,True,210175,78589
+python-tabulate,323,8.318,0.168,0.0005,7.465,7.602,7.841,True,449950,73444
+more-itertools,776,28.426,0.598,0.0005,27.192,28.279,28.679,True,782824,148446

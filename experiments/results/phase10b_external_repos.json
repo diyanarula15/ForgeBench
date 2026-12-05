@@ -1,0 +1,54 @@
+{
+  "experiment": "phase10b_external_github_repositories",
+  "status": "COMPLETED",
+  "repository_count": 3,
+  "total_upstream_tests_passed": 1116,
+  "total_opportunities_discovered": 15,
+  "rows": [
+    {
+      "repo": "tomli",
+      "url": "https://github.com/hukkin/tomli.git",
+      "commit_sha": "43a86ade8b795c6ef9b4ec53372a607cd1ed426f",
+      "license": "MIT",
+      "domain": "configuration_and_toml_parsing",
+      "import_status": "READY",
+      "upstream_tests_passed": 17,
+      "ast_files": 1010,
+      "ast_symbols": 91,
+      "ast_edges": 134,
+      "opportunities_discovered": 5,
+      "distinct_categories": 5,
+      "used_recorded_catalog": false
+    },
+    {
+      "repo": "python-tabulate",
+      "url": "https://github.com/astanin/python-tabulate.git",
+      "commit_sha": "268615a5c27dc40e5c22454c07b44d5c50410da0",
+      "license": "MIT",
+      "domain": "cli_and_table_formatting",
+      "import_status": "READY",
+      "upstream_tests_passed": 323,
+      "ast_files": 26,
+      "ast_symbols": 477,
+      "ast_edges": 557,
+      "opportunities_discovered": 5,
+      "distinct_categories": 5,
+      "used_recorded_catalog": false
+    },
+    {
+      "repo": "more-itertools",
+      "url": "https://github.com/more-itertools/more-itertools.git",
+      "commit_sha": "2fcba76555fe5dec0ccccc6b30e6dda584b288d2",
+      "license": "MIT",
+      "domain": "functional_iterator_algorithms",
+      "import_status": "READY",
+      "upstream_tests_passed": 776,
+      "ast_files": 39,
+      "ast_symbols": 1255,
+      "ast_edges": 163,
+      "opportunities_discovered": 5,
+      "distinct_categories": 5,
+      "used_recorded_catalog": false
+    }
+  ]
+}

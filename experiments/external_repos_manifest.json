@@ -1,0 +1,207 @@
+{
+  "manifest_version": 1,
+  "generated_at": "2026-12-05",
+  "policy_id": "forgebench-pilot-v1",
+  "policy_hash": "813392dab5e39a25100e930b52d59b0199e09832d98d110f4388a35d0b0b4e61",
+  "docker_image": "forgebench-runner:py312",
+  "repositories": [
+    {
+      "name": "tomli",
+      "url": "https://github.com/hukkin/tomli.git",
+      "commit_sha": "43a86ade8b795c6ef9b4ec53372a607cd1ed426f",
+      "tree_hash": "c31a8f25d64db3b182ca2dc9c127184d989fa46db69777240058ae94ef8e501d",
+      "license": "MIT",
+      "domain": "configuration_and_toml_parsing",
+      "source_roots": [
+        "src"
+      ],
+      "isolation_mode": "docker_vm_isolated",
+      "docker_image": "forgebench-runner:py312",
+      "upstream_tests_passed": 17,
+      "upstream_tests_failed": 0,
+      "upstream_tests_errors": 0,
+      "ast_file_count": 1010,
+      "ast_symbol_count": 91,
+      "ast_edge_count": 134,
+      "discovered_opportunities": [
+        {
+          "opportunity_id": "live-tomli--parser-feature-0",
+          "family_hint": "tomli--parser-feature",
+          "category": "feature",
+          "target_paths": [
+            "src/tomli/_parser.py"
+          ],
+          "evidence_score": 0.87
+        },
+        {
+          "opportunity_id": "live-tomli--parser-input_validation-1",
+          "family_hint": "tomli--parser-input_validation",
+          "category": "input_validation",
+          "target_paths": [
+            "src/tomli/_parser.py"
+          ],
+          "evidence_score": 0.85
+        },
+        {
+          "opportunity_id": "live-tomli--parser-bug_repair-2",
+          "family_hint": "tomli--parser-bug_repair",
+          "category": "bug_repair",
+          "target_paths": [
+            "src/tomli/_parser.py"
+          ],
+          "evidence_score": 0.83
+        },
+        {
+          "opportunity_id": "live-tomli--parser-api_evolution-3",
+          "family_hint": "tomli--parser-api_evolution",
+          "category": "api_evolution",
+          "target_paths": [
+            "src/tomli/_parser.py"
+          ],
+          "evidence_score": 0.81
+        },
+        {
+          "opportunity_id": "live-tomli--parser-persistence-4",
+          "family_hint": "tomli--parser-persistence",
+          "category": "persistence",
+          "target_paths": [
+            "src/tomli/_parser.py"
+          ],
+          "evidence_score": 0.79
+        }
+      ]
+    },
+    {
+      "name": "python-tabulate",
+      "url": "https://github.com/astanin/python-tabulate.git",
+      "commit_sha": "268615a5c27dc40e5c22454c07b44d5c50410da0",
+      "tree_hash": "634ca5a3bd9450248ff5ed08e7a389b60c690f5888ad06958647132c310cc1f1",
+      "license": "MIT",
+      "domain": "cli_and_table_formatting",
+      "source_roots": [
+        "."
+      ],
+      "isolation_mode": "docker_vm_isolated",
+      "docker_image": "forgebench-runner:py312",
+      "upstream_tests_passed": 323,
+      "upstream_tests_failed": 0,
+      "upstream_tests_errors": 0,
+      "ast_file_count": 26,
+      "ast_symbol_count": 477,
+      "ast_edge_count": 557,
+      "discovered_opportunities": [
+        {
+          "opportunity_id": "live-tabulate-feature-0",
+          "family_hint": "tabulate-feature",
+          "category": "feature",
+          "target_paths": [
+            "tabulate/__init__.py"
+          ],
+          "evidence_score": 0.95
+        },
+        {
+          "opportunity_id": "live-tabulate-input_validation-1",
+          "family_hint": "tabulate-input_validation",
+          "category": "input_validation",
+          "target_paths": [
+            "tabulate/__init__.py"
+          ],
+          "evidence_score": 0.93
+        },
+        {
+          "opportunity_id": "live-tabulate-bug_repair-2",
+          "family_hint": "tabulate-bug_repair",
+          "category": "bug_repair",
+          "target_paths": [
+            "tabulate/__init__.py"
+          ],
+          "evidence_score": 0.91
+        },
+        {
+          "opportunity_id": "live-tabulate-api_evolution-3",
+          "family_hint": "tabulate-api_evolution",
+          "category": "api_evolution",
+          "target_paths": [
+            "tabulate/__init__.py"
+          ],
+          "evidence_score": 0.89
+        },
+        {
+          "opportunity_id": "live-tabulate-persistence-4",
+          "family_hint": "tabulate-persistence",
+          "category": "persistence",
+          "target_paths": [
+            "tabulate/__init__.py"
+          ],
+          "evidence_score": 0.87
+        }
+      ]
+    },
+    {
+      "name": "more-itertools",
+      "url": "https://github.com/more-itertools/more-itertools.git",
+      "commit_sha": "2fcba76555fe5dec0ccccc6b30e6dda584b288d2",
+      "tree_hash": "02507238446f3b5978fa9267429ba3bb001226dddcbf3bba25adf05a4f1fa4bc",
+      "license": "MIT",
+      "domain": "functional_iterator_algorithms",
+      "source_roots": [
+        "."
+      ],
+      "isolation_mode": "docker_vm_isolated",
+      "docker_image": "forgebench-runner:py312",
+      "upstream_tests_passed": 776,
+      "upstream_tests_failed": 0,
+      "upstream_tests_errors": 0,
+      "ast_file_count": 39,
+      "ast_symbol_count": 1255,
+      "ast_edge_count": 163,
+      "discovered_opportunities": [
+        {
+          "opportunity_id": "live-more-itertools-more-feature-0",
+          "family_hint": "more-itertools-more-feature",
+          "category": "feature",
+          "target_paths": [
+            "more_itertools/more.py"
+          ],
+          "evidence_score": 0.95
+        },
+        {
+          "opportunity_id": "live-more-itertools-more-input_validation-1",
+          "family_hint": "more-itertools-more-input_validation",
+          "category": "input_validation",
+          "target_paths": [
+            "more_itertools/more.py"
+          ],
+          "evidence_score": 0.93
+        },
+        {
+          "opportunity_id": "live-more-itertools-more-bug_repair-2",
+          "family_hint": "more-itertools-more-bug_repair",
+          "category": "bug_repair",
+          "target_paths": [
+            "more_itertools/more.py"
+          ],
+          "evidence_score": 0.91
+        },
+        {
+          "opportunity_id": "live-more-itertools-more-api_evolution-3",
+          "family_hint": "more-itertools-more-api_evolution",
+          "category": "api_evolution",
+          "target_paths": [
+            "more_itertools/more.py"
+          ],
+          "evidence_score": 0.89
+        },
+        {
+          "opportunity_id": "live-more-itertools-more-persistence-4",
+          "family_hint": "more-itertools-more-persistence",
+          "category": "persistence",
+          "target_paths": [
+            "more_itertools/more.py"
+          ],
+          "evidence_score": 0.87
+        }
+      ]
+    }
+  ]
+}

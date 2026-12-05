@@ -1,0 +1,4 @@
+repo,url,commit_sha,license,domain,import_status,upstream_tests_passed,ast_files,ast_symbols,ast_edges,opportunities_discovered,distinct_categories,used_recorded_catalog
+tomli,https://github.com/hukkin/tomli.git,43a86ade8b795c6ef9b4ec53372a607cd1ed426f,MIT,configuration_and_toml_parsing,READY,17,1010,91,134,5,5,False
+python-tabulate,https://github.com/astanin/python-tabulate.git,268615a5c27dc40e5c22454c07b44d5c50410da0,MIT,cli_and_table_formatting,READY,323,26,477,557,5,5,False
+more-itertools,https://github.com/more-itertools/more-itertools.git,2fcba76555fe5dec0ccccc6b30e6dda584b288d2,MIT,functional_iterator_algorithms,READY,776,39,1255,163,5,5,False

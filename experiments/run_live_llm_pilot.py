@@ -1,7 +1,8 @@
-"""Phase 9A / 9D live multi-agent runner for unseen-repo generation and comparative AI evaluation.
+"""Phase 9A/9D and Phase 10A/10C/10D live OpenAI-compatible LLM benchmark runner.
 
 Requires an explicit OpenAI-compatible endpoint and API key in the named environment variable.
-Fails closed if no live credential is configured; never fabricates remote LLM outputs.
+Fails closed with status=BLOCKED (exit code 2) when credentials are unavailable; never fabricates
+remote model outputs or substitutes a local scripted HTTP server for genuine LLM reasoning.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ import argparse
 import csv
 import json
 import os
+import resource
 import shutil
 import statistics
 import sys
@@ -20,7 +22,7 @@ from pathlib import Path
 
 from fixtures.materialize import materialize_fixture_repo
 from forgebench.config import AccessScope, load_settings
-from forgebench.domain.errors import ForgeBenchError
+from forgebench.domain.errors import ErrorCode, ForgeBenchError
 from forgebench.domain.models import IsolationMode, TaskContract
 from forgebench.factory.pipeline import FactoryRunConfig
 from forgebench.model_gateway import ModelBudget, ModelClient, PatchOutput
@@ -28,20 +30,49 @@ from forgebench.quality.diff import apply_patch_safely
 from forgebench.service import ApplicationService
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-UNSEEN_REPOS = ("ledger_core", "cronparse", "kvcache")
+DEFAULT_EXTERNAL_MANIFEST = REPO_ROOT / "experiments" / "external_repos_manifest.json"
 
 
 def _require_live_key(api_key_env: str) -> str:
     key = os.environ.get(api_key_env, "").strip()
     if not key:
         raise RuntimeError(
-            f"Missing live API key in environment variable {api_key_env}. "
-            "Export a real OpenAI-compatible API key before executing live LLM pilots."
+            f"BLOCKED: Missing live LLM API key in environment variable {api_key_env}. "
+            "Export a real OpenAI-compatible API key before executing genuine LLM benchmarks."
         )
     return key
 
 
-def run_phase9a_live_unseen(
+def _load_repo_specs(manifest_path: Path | None) -> list[dict[str, str]]:
+    if manifest_path is not None and manifest_path.is_file():
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        repos = data.get("repositories", [])
+        if isinstance(repos, list) and repos:
+            out: list[dict[str, str]] = []
+            for item in repos:
+                if isinstance(item, dict) and item.get("url") and item.get("commit_sha"):
+                    out.append(
+                        {
+                            "name": str(item.get("name", "")),
+                            "source": str(item["url"]),
+                            "commit": str(item["commit_sha"]),
+                            "kind": "remote",
+                        }
+                    )
+            if out:
+                return out
+    return [
+        {
+            "name": name,
+            "source": str(REPO_ROOT / "experiments" / "unseen_repos" / name),
+            "commit": "",
+            "kind": "local",
+        }
+        for name in ("ledger_core", "cronparse", "kvcache")
+    ]
+
+
+def run_live_generation(
     *,
     model: str,
     base_url: str,
@@ -49,14 +80,18 @@ def run_phase9a_live_unseen(
     isolation_mode: IsolationMode,
     tasks_per_repo: int,
     seed: int,
+    manifest_path: Path | None,
     export_dir: Path,
+    stem: str = "phase10c_live_generation",
 ) -> dict[str, object]:
-    """Generate and certify live tasks on the 3 unseen repos with zero recorded blueprints."""
+    """Generate and certify fresh tasks on pinned repositories using a genuine live LLM."""
     _require_live_key(api_key_env)
+    repo_specs = _load_repo_specs(manifest_path)
     rows: list[dict[str, object]] = []
+    model_records: list[dict[str, object]] = []
     started = time.monotonic()
 
-    with tempfile.TemporaryDirectory(prefix="fb_live9a_") as td:
+    with tempfile.TemporaryDirectory(prefix="fb_live_gen_") as td:
         tp = Path(td)
         settings = replace(
             load_settings(
@@ -72,13 +107,23 @@ def run_phase9a_live_unseen(
         )
         svc = ApplicationService(settings=settings)
 
-        for rname in UNSEEN_REPOS:
-            src = REPO_ROOT / "experiments" / "unseen_repos" / rname
-            rdir, _ = materialize_fixture_repo(src, tp / f"repo_{rname}")
-            imp = svc.import_repository(str(rdir), isolation_mode=isolation_mode)
+        for spec in repo_specs:
+            if spec["kind"] == "local":
+                rdir, _ = materialize_fixture_repo(
+                    Path(spec["source"]), tp / f"repo_{spec['name']}"
+                )
+                imp = svc.import_repository(str(rdir), isolation_mode=isolation_mode)
+            else:
+                imp = svc.import_repository(
+                    spec["source"],
+                    commit=spec["commit"] or None,
+                    isolation_mode=isolation_mode,
+                )
             repo_obj = imp["repository"]
             assert isinstance(repo_obj, dict)
             rid = str(repo_obj["id"])
+            log_offset = len(svc.model_client.access_log)
+            t_repo = time.monotonic()
 
             run_res = svc.create_factory_run(
                 FactoryRunConfig(
@@ -88,6 +133,13 @@ def run_phase9a_live_unseen(
                     replay_runs=2,
                 )
             )
+            repo_wall = round(time.monotonic() - t_repo, 3)
+            new_calls = svc.model_client.access_log[log_offset:]
+            for prov in new_calls:
+                rec = prov.model_dump(mode="json")
+                rec["repo"] = spec["name"]
+                model_records.append(rec)
+
             tasks_list = run_res["tasks"]
             assert isinstance(tasks_list, list)
             for t in tasks_list:
@@ -95,7 +147,8 @@ def run_phase9a_live_unseen(
                     continue
                 rows.append(
                     {
-                        "repo": rname,
+                        "repo": spec["name"],
+                        "commit_sha": str(repo_obj.get("commit_sha", "")),
                         "model": model,
                         "task_id": str(t["task_id"]),
                         "family_id": str(t["family_id"]),
@@ -103,28 +156,52 @@ def run_phase9a_live_unseen(
                         "state": str(t["state"]),
                         "repair_rounds": int(t.get("repair_rounds", 0)),
                         "comparator_tokens": t.get("comparator_tokens"),
+                        "repo_wall_seconds": repo_wall,
                     }
                 )
 
     certified = sum(1 for r in rows if r["state"] == "CERTIFIED")
+    rejected = sum(1 for r in rows if r["state"] == "REJECTED")
+    quarantined = sum(1 for r in rows if r["state"] == "QUARANTINED")
+    infra_errors = sum(1 for r in rows if r["state"] == "INFRA_ERROR")
     arena_repairs = sum(1 for r in rows if int(str(r["repair_rounds"])) > 0)
+    total_tokens = sum(
+        int(str(m.get("tokens_in", 0))) + int(str(m.get("tokens_out", 0))) for m in model_records
+    )
+    total_cost = round(sum(float(str(m.get("estimated_cost_usd", 0.0))) for m in model_records), 6)
+    peak_rss_kb = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+
     report: dict[str, object] = {
-        "experiment": "phase9a_live_unseen_generation",
+        "status": "COMPLETED",
+        "experiment": stem,
         "model": model,
         "base_url": base_url,
         "isolation_mode": isolation_mode.value,
-        "unseen_repos": list(UNSEEN_REPOS),
+        "repositories": [s["name"] for s in repo_specs],
         "proposed": len(rows),
         "certified": certified,
+        "rejected": rejected,
+        "quarantined": quarantined,
+        "infra_errors": infra_errors,
+        "certification_yield": round(certified / max(1, len(rows)), 4),
         "arena_repairs": arena_repairs,
+        "total_model_calls": len(model_records),
+        "model_calls_per_certified_task": round(len(model_records) / certified, 2)
+        if certified
+        else None,
+        "total_tokens": total_tokens,
+        "total_cost_usd": total_cost,
+        "cost_per_certified_task_usd": round(total_cost / certified, 6) if certified else None,
         "wall_seconds": round(time.monotonic() - started, 2),
+        "peak_rss_kb": peak_rss_kb,
+        "model_execution_records": model_records,
         "rows": rows,
     }
-    _export_results(export_dir, "phase9a_live_unseen", report, rows)
+    _export_results(export_dir, stem, report, rows)
     return report
 
 
-def run_phase9d_multi_model_eval(
+def run_multi_model_eval(
     *,
     models: list[str],
     base_url: str,
@@ -134,15 +211,16 @@ def run_phase9d_multi_model_eval(
     max_tokens_per_task: int,
     seed: int,
     export_dir: Path,
+    stem: str = "phase10d_multi_model_eval",
 ) -> dict[str, object]:
     """Compare real coding models on certified tasks under identical constraints and Docker isolation."""
     _require_live_key(api_key_env)
     started = time.monotonic()
     rows: list[dict[str, object]] = []
+    model_records: list[dict[str, object]] = []
 
-    with tempfile.TemporaryDirectory(prefix="fb_live9d_") as td:
+    with tempfile.TemporaryDirectory(prefix="fb_live_eval_") as td:
         tp = Path(td)
-        # First certify a deterministic task pool (10 certified tasks across repos) under requested isolation.
         factory_svc = ApplicationService(
             settings=load_settings(
                 workspace_root=REPO_ROOT,
@@ -182,7 +260,7 @@ def run_phase9d_multi_model_eval(
                 api_key_env=api_key_env,
             )
             for rname, task_id, version, rdir in certified_tasks:
-                # Candidate model ONLY receives public task view (strictly no holdout or references).
+                # Candidate model strictly receives PUBLIC task view only (no holdouts, no references).
                 pub = factory_svc.get_task_version(task_id, version, scope=AccessScope.PUBLIC)
                 contract = TaskContract.model_validate(pub["contract"])
                 statement = str(pub.get("statement") or "")
@@ -207,9 +285,16 @@ def run_phase9d_multi_model_eval(
                         max_tokens=max_tokens_per_task, max_cost_usd=2.0, max_calls=2
                     )
                     error_msg = ""
-                    tokens_consumed = 0
+                    outcome_category = "infra_error"
+                    tokens_in = 0
+                    tokens_out = 0
+                    cost_usd = 0.0
+                    latency_ms = 0.0
+                    retry_count = 0
+                    response_hash = ""
                     functional_pass = False
                     clean_solve = False
+                    semantic_edit_volume: int | None = None
                     ratio_val: float | None = None
                     composite_score: float | None = None
                     introduced_violations = 0
@@ -229,10 +314,17 @@ def run_phase9d_multi_model_eval(
                                 "snapshot_dir": work_dir,
                             },
                             budget=budget,
-                            request_id=f"9d-{model_id}-{task_id[:8]}",
+                            request_id=f"eval-{model_id}-{task_id[:8]}",
                             seed=seed,
                         )
-                        tokens_consumed = res.provenance.tokens_in + res.provenance.tokens_out
+                        tokens_in = res.provenance.tokens_in
+                        tokens_out = res.provenance.tokens_out
+                        cost_usd = res.provenance.estimated_cost_usd
+                        latency_ms = res.provenance.latency_ms
+                        retry_count = res.provenance.retry_count
+                        response_hash = res.provenance.response_hash
+                        model_records.append(res.provenance.model_dump(mode="json"))
+
                         ev = factory_svc.evaluate_candidate(
                             task_id=task_id,
                             task_version=version,
@@ -245,16 +337,25 @@ def run_phase9d_multi_model_eval(
                         functional_pass = ev_rec.get("functional_status") == "PASS"
                         quality_pass = ev_rec.get("quality_status") == "PASS"
                         clean_solve = functional_pass and quality_pass
+                        if clean_solve:
+                            outcome_category = "clean_solve"
+                        elif functional_pass:
+                            outcome_category = "functional_pass_quality_issue"
+                        else:
+                            outcome_category = "functional_failure"
+
                         qrep = ev.get("quality_report")
                         if isinstance(qrep, dict):
+                            # Never rank functionally incorrect solutions by cleanliness.
                             comp = qrep.get("composite_score")
-                            if isinstance(comp, (int, float)):
+                            if functional_pass and isinstance(comp, (int, float)):
                                 composite_score = float(comp)
                             minim = qrep.get("minimality")
-                            if isinstance(minim, dict) and isinstance(
-                                minim.get("ratio_to_comparator"), (int, float)
-                            ):
-                                ratio_val = float(minim["ratio_to_comparator"])
+                            if isinstance(minim, dict):
+                                if isinstance(minim.get("production_semantic_edits"), int):
+                                    semantic_edit_volume = int(minim["production_semantic_edits"])
+                                if isinstance(minim.get("ratio_to_comparator"), (int, float)):
+                                    ratio_val = float(minim["ratio_to_comparator"])
                             findings = qrep.get("findings")
                             if isinstance(findings, list):
                                 introduced_violations = len(findings)
@@ -272,8 +373,19 @@ def run_phase9d_multi_model_eval(
                                 regression_failures = int(base_rep.get("failed_count", 0)) + int(
                                     base_rep.get("error_count", 0)
                                 )
-                    except (ForgeBenchError, ValueError, OSError) as exc:
+                    except ForgeBenchError as exc:
+                        error_msg = f"{exc.code.value}: {exc.message}"
+                        if exc.code in {
+                            ErrorCode.MODEL_SCHEMA_INVALID,
+                            ErrorCode.UNSAFE_PATCH,
+                            ErrorCode.BUDGET_EXHAUSTED,
+                        }:
+                            outcome_category = "incomplete_attempt"
+                        else:
+                            outcome_category = "infra_error"
+                    except (ValueError, OSError) as exc:
                         error_msg = f"{type(exc).__name__}: {exc}"
+                        outcome_category = "infra_error"
 
                 rows.append(
                     {
@@ -281,15 +393,23 @@ def run_phase9d_multi_model_eval(
                         "repo": rname,
                         "task_id": task_id,
                         "family_id": contract.family_id,
+                        "outcome_category": outcome_category,
                         "functional_pass": functional_pass,
                         "clean_solve": clean_solve,
+                        "semantic_edit_volume": semantic_edit_volume,
                         "proportionality_index": ratio_val,
-                        "composite_score": composite_score,
+                        "quality_score": composite_score,
                         "introduced_violations": introduced_violations,
                         "violated_rules": rule_ids,
-                        "tokens_consumed": tokens_consumed,
-                        "execution_time_seconds": round(time.monotonic() - t0, 3),
                         "regression_failures": regression_failures,
+                        "tokens_in": tokens_in,
+                        "tokens_out": tokens_out,
+                        "tokens_consumed": tokens_in + tokens_out,
+                        "cost_usd": cost_usd,
+                        "latency_ms": latency_ms,
+                        "retry_count": retry_count,
+                        "response_hash": response_hash,
+                        "execution_time_seconds": round(time.monotonic() - t0, 3),
                         "error": error_msg,
                     }
                 )
@@ -304,35 +424,46 @@ def run_phase9d_multi_model_eval(
             if isinstance(r["proportionality_index"], (int, float))
         ]
         scores = [
-            float(r["composite_score"])
+            float(r["quality_score"])
             for r in mrows
-            if isinstance(r["composite_score"], (int, float))
+            if r["functional_pass"] and isinstance(r["quality_score"], (int, float))
         ]
         per_model[model_id] = {
             "tasks_evaluated": len(mrows),
             "functional_pass_rate": round(sum(1 for r in mrows if r["functional_pass"]) / n, 4),
             "clean_solve_rate": round(sum(1 for r in mrows if r["clean_solve"]) / n, 4),
+            "incomplete_attempts": sum(
+                1 for r in mrows if r["outcome_category"] == "incomplete_attempt"
+            ),
+            "infra_errors": sum(1 for r in mrows if r["outcome_category"] == "infra_error"),
+            "functional_failures": sum(
+                1 for r in mrows if r["outcome_category"] == "functional_failure"
+            ),
             "mean_proportionality_index": round(statistics.mean(ratios), 4) if ratios else None,
-            "mean_composite_score": round(statistics.mean(scores), 2) if scores else None,
+            "mean_passing_quality_score": round(statistics.mean(scores), 2) if scores else None,
             "total_introduced_violations": sum(int(str(r["introduced_violations"])) for r in mrows),
+            "total_regression_failures": sum(int(str(r["regression_failures"])) for r in mrows),
             "total_tokens_consumed": sum(int(str(r["tokens_consumed"])) for r in mrows),
+            "total_cost_usd": round(sum(float(str(r["cost_usd"])) for r in mrows), 6),
             "total_execution_time_seconds": round(
                 sum(float(str(r["execution_time_seconds"])) for r in mrows), 2
             ),
-            "total_regression_failures": sum(int(str(r["regression_failures"])) for r in mrows),
         }
 
     report: dict[str, object] = {
-        "experiment": "phase9d_live_multi_agent_comparison",
+        "status": "COMPLETED",
+        "experiment": stem,
         "models": models,
         "base_url": base_url,
         "isolation_mode": isolation_mode.value,
         "tasks_evaluated_per_model": len(certified_tasks),
         "wall_seconds": round(time.monotonic() - started, 2),
+        "peak_rss_kb": int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss),
         "per_model_summary": per_model,
+        "model_execution_records": model_records,
         "rows": rows,
     }
-    _export_results(export_dir, "phase9d_live_eval", report, rows)
+    _export_results(export_dir, stem, report, rows)
     return report
 
 
@@ -342,26 +473,28 @@ def _export_results(
     export_dir.mkdir(parents=True, exist_ok=True)
     (export_dir / f"{stem}.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     with (export_dir / f"{stem}.jsonl").open("w", encoding="utf-8") as jf:
-        for r in rows:
-            jf.write(json.dumps(r, sort_keys=True) + "\n")
+        for row in rows:
+            jf.write(json.dumps(row, sort_keys=True) + "\n")
     if rows:
         fieldnames = list(rows[0].keys())
         with (export_dir / f"{stem}.csv").open("w", encoding="utf-8", newline="") as cf:
             w = csv.DictWriter(cf, fieldnames=fieldnames)
             w.writeheader()
-            for r in rows:
-                w.writerow({k: (json.dumps(v) if isinstance(v, list) else v) for k, v in r.items()})
+            for row in rows:
+                w.writerow(
+                    {k: (json.dumps(v) if isinstance(v, list) else v) for k, v in row.items()}
+                )
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="ForgeBench Phase 9A / 9D live OpenAI-compatible LLM benchmark runner."
+        description="ForgeBench Phase 9/10 live OpenAI-compatible LLM benchmark runner."
     )
-    parser.add_argument("--mode", choices=("9a", "9d"), required=True)
+    parser.add_argument("--mode", choices=("9a", "9d", "10c", "10d"), required=True)
     parser.add_argument(
         "--models",
         required=True,
-        help="Comma-separated model IDs (1 model for 9a, >=2 models for 9d).",
+        help="Comma-separated model IDs (1 model for 9a/10c, >=2 models for 9d/10d).",
     )
     parser.add_argument(
         "--base-url",
@@ -369,11 +502,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--api-key-env", default="FORGEBENCH_MODEL_API_KEY")
     parser.add_argument(
+        "--repos-manifest",
+        default=str(DEFAULT_EXTERNAL_MANIFEST),
+        help="External repository provenance manifest JSON (used by --mode 10c).",
+    )
+    parser.add_argument(
         "--isolation",
         choices=("docker_vm_isolated", "process_isolated_oracle", "trusted_local_subprocess"),
         default="docker_vm_isolated",
     )
-    parser.add_argument("--tasks", type=int, default=10)
+    parser.add_argument("--tasks", type=int, default=15)
     parser.add_argument("--max-tokens", type=int, default=16000)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--export-dir", default=str(REPO_ROOT / "experiments" / "results"))
@@ -384,18 +522,21 @@ def main(argv: list[str] | None = None) -> int:
     export_dir = Path(args.export_dir)
 
     try:
-        if args.mode == "9a":
-            out = run_phase9a_live_unseen(
+        if args.mode in {"9a", "10c"}:
+            manifest = Path(args.repos_manifest) if args.mode == "10c" else None
+            out = run_live_generation(
                 model=models[0],
                 base_url=args.base_url,
                 api_key_env=args.api_key_env,
                 isolation_mode=iso,
                 tasks_per_repo=max(1, args.tasks // 3),
                 seed=args.seed,
+                manifest_path=manifest,
                 export_dir=export_dir,
+                stem="phase10c_live_generation" if args.mode == "10c" else "phase9a_live_unseen",
             )
         else:
-            out = run_phase9d_multi_model_eval(
+            out = run_multi_model_eval(
                 models=models,
                 base_url=args.base_url,
                 api_key_env=args.api_key_env,
@@ -404,12 +545,29 @@ def main(argv: list[str] | None = None) -> int:
                 max_tokens_per_task=args.max_tokens,
                 seed=args.seed,
                 export_dir=export_dir,
+                stem="phase10d_multi_model_eval" if args.mode == "10d" else "phase9d_live_eval",
             )
     except RuntimeError as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(
+            json.dumps(
+                {
+                    "status": "BLOCKED",
+                    "mode": args.mode,
+                    "api_key_env": args.api_key_env,
+                    "reason": str(exc),
+                },
+                indent=2,
+            ),
+            file=sys.stderr,
+        )
         return 2
 
-    print(json.dumps({k: v for k, v in out.items() if k != "rows"}, indent=2))
+    print(
+        json.dumps(
+            {k: v for k, v in out.items() if k not in {"rows", "model_execution_records"}},
+            indent=2,
+        )
+    )
     return 0
 
 

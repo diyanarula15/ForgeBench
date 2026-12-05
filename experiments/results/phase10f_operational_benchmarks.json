@@ -1,0 +1,55 @@
+{
+  "experiment": "phase10f_operational_benchmarks",
+  "status": "PARTIAL_LLM_BLOCKED",
+  "measured_infrastructure": {
+    "isolation_mode": "docker_vm_isolated",
+    "docker_image": "forgebench-runner:py312",
+    "total_data_dir_bytes": 2504136,
+    "host_process_peak_rss_bytes": 117424128,
+    "per_repository": [
+      {
+        "repo": "tomli",
+        "upstream_tests": 17,
+        "import_and_baseline_wall_seconds": 5.113,
+        "ast_graph_build_seconds": 0.112,
+        "opportunity_discovery_seconds": 0.0004,
+        "docker_replay_min_seconds": 2.374,
+        "docker_replay_median_seconds": 2.431,
+        "docker_replay_max_seconds": 2.475,
+        "docker_replay_exact_match_5x": true,
+        "artifact_store_delta_bytes": 210175,
+        "snapshot_archive_bytes": 78589
+      },
+      {
+        "repo": "python-tabulate",
+        "upstream_tests": 323,
+        "import_and_baseline_wall_seconds": 8.318,
+        "ast_graph_build_seconds": 0.168,
+        "opportunity_discovery_seconds": 0.0005,
+        "docker_replay_min_seconds": 7.465,
+        "docker_replay_median_seconds": 7.602,
+        "docker_replay_max_seconds": 7.841,
+        "docker_replay_exact_match_5x": true,
+        "artifact_store_delta_bytes": 449950,
+        "snapshot_archive_bytes": 73444
+      },
+      {
+        "repo": "more-itertools",
+        "upstream_tests": 776,
+        "import_and_baseline_wall_seconds": 28.426,
+        "ast_graph_build_seconds": 0.598,
+        "opportunity_discovery_seconds": 0.0005,
+        "docker_replay_min_seconds": 27.192,
+        "docker_replay_median_seconds": 28.279,
+        "docker_replay_max_seconds": 28.679,
+        "docker_replay_exact_match_5x": true,
+        "artifact_store_delta_bytes": 782824,
+        "snapshot_archive_bytes": 148446
+      }
+    ]
+  },
+  "blocked_llm_operational_metrics": {
+    "status": "BLOCKED",
+    "reason": "No live LLM API key configured in environment; model_calls_per_certified_task, cost_per_certified_task_usd, and live generation_latency require genuine provider execution."
+  }
+}

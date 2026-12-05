@@ -147,10 +147,12 @@ def analyze_repository(snapshot_dir: Path, source_roots: list[str]) -> Repositor
     for rel in py_paths:
         mod_name = _module_name_for_path(rel, source_roots)
         module_to_path[mod_name] = rel
+        dir_parts_lower = {part.lower() for part in Path(rel).parts[:-1]}
         is_test = (
             Path(rel).name.startswith("test_")
             or Path(rel).name.endswith("_test.py")
-            or "tests" in Path(rel).parts
+            or Path(rel).name == "conftest.py"
+            or bool(dir_parts_lower & {"test", "tests"})
         )
         if is_test:
             test_files.append(rel)

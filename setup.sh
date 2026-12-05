@@ -25,6 +25,10 @@ fi
 .venv/bin/pip install --upgrade pip wheel >/dev/null
 .venv/bin/pip install -r requirements.lock >/dev/null
 .venv/bin/pip install --no-deps -e . >/dev/null
+if [ "${1:-}" = "--dev" ]; then
+  echo "Installing reproducible development & browser E2E dependencies..."
+  .venv/bin/pip install -e ".[dev]" >/dev/null
+fi
 
 if command -v npm >/dev/null 2>&1 && [ -d "frontend" ]; then
   echo "Installing frontend dependencies..."

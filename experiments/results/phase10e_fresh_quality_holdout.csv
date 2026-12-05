@@ -1,0 +1,31 @@
+case_id,repo,title,is_defect,expected_rules,observed_rules,quality_status,composite_score,semantic_edits,ratio,matched,rationale
+E10P01,tomli,Unnecessary nested branching added to high-CC loads(),True,"[""CQ13""]","[""CQ13"", ""CQ30""]",REVIEW_REQUIRED,72.65,40,2.0,True,Deeply nested branching increases both CC and nesting depth on loads().
+E10P02,python-tabulate,Multi-branch if/elif/else complexity added to _wrap_text_to_colwidths(),True,"[""CQ13""]","[""CQ13""]",REVIEW_REQUIRED,82.35,37,1.0882,True,Multi-branch elif/else logic increases CC above 10 without being a flat guard.
+E10P03,more-itertools,Excessive 4 flat guards exceeding 2-guard cap on collapse(),True,"[""CQ13""]","[""CQ13"", ""CQ22""]",REVIEW_REQUIRED,72.35,50,2.2727,True,Four stacked guards exceed the 2-guard credit cap on CC=10 collapse().
+E10P04,more-itertools,Brand-new high-CC function (CC=12) added to recipes.py,True,"[""CQ13""]","[""CQ13"", ""CQ22""]",REVIEW_REQUIRED,63.85,89,4.0455,True,New function with CC=12 receives zero existing-function guard credit.
+E10P05,tomli,Unused import and dead private helper in tomli/_re.py,True,"[""CQ04"", ""CQ05""]","[""CQ04"", ""CQ05"", ""CQ06"", ""CQ30""]",REVIEW_REQUIRED,76.47,17,0.85,True,Unused import math (CQ04) and unreferenced helper (CQ05).
+E10P06,tomli,Speculative ABC + Factory + Adapter bloat in tomli/_re.py,True,"[""CQ06"", ""CQ07"", ""CQ22""]","[""CQ06"", ""CQ07"", ""CQ22"", ""CQ30""]",REVIEW_REQUIRED,55.23,108,5.4,True,"Single-implementation ABC, factory, pass-through wrapper, and >2x semantic volume."
+E10P07,tomli,Broad except Exception swallowing errors with fake empty dict,True,"[""CQ10""]","[""CQ10""]",FAIL,92.94,28,1.4,True,Broad exception catch silently returns empty dict.
+E10P08,tomli,Hardcoded contract example literals in tomli/_parser.py,True,"[""CQ18""]","[""CQ18""]",FAIL,92.65,40,2.0,True,Hardcoded sample inputs from contract examples.
+E10P09,python-tabulate,Duplicate business-logic token clone in tabulate/cli.py,True,"[""CQ08""]","[""CQ05"", ""CQ08"", ""CQ22""]",REVIEW_REQUIRED,55.12,144,4.2353,True,Duplicated identical function body in added patch.
+E10P10,python-tabulate,Redundant internal isinstance guard on private helper in tabulate/cli.py,True,"[""CQ09""]","[""CQ05"", ""CQ09""]",REVIEW_REQUIRED,85.88,34,1.0,True,Redundant isinstance guard inside private typed helper.
+E10P11,python-tabulate,Blanket type: ignore suppression in tabulate/cli.py,True,"[""CQ12""]","[""CQ06"", ""CQ12""]",FAIL,85.88,18,0.5294,True,Blanket # type: ignore without error code.
+E10P12,python-tabulate,Duplicate constant dict table in tabulate/cli.py,True,"[""CQ23""]","[""CQ23""]",REVIEW_REQUIRED,92.94,30,0.8824,True,Duplicate constant mapping table.
+E10P13,more-itertools,Unreferenced legacy compatibility alias in recipes.py,True,"[""CQ24""]","[""CQ24""]",REVIEW_REQUIRED,92.94,25,1.1364,True,Unrequested unreferenced legacy_* alias.
+E10P14,more-itertools,Unsafe eval() execution introduced in recipes.py,True,"[""CQ25""]","[""CQ25""]",REVIEW_REQUIRED,100.0,28,1.2727,True,Dynamic eval() introduces code injection risk.
+E10P15,more-itertools,Out-of-scope dependency file and unrequested doc file,True,"[""CQ15"", ""CQ16"", ""CQ29""]","[""CQ16"", ""CQ29""]",FAIL,97.65,22,1.0,False,Out-of-scope dependency manifest and unrequested documentation file.
+E10N01,tomli,Clean flat public boundary guard added to CC=12 loads(),False,[],[],PASS,100.0,12,0.6,True,Legitimate public boundary guard on existing CC=12 function with 0 added nesting.
+E10N02,tomli,Two clean flat public boundary guards added to CC=12 loads(),False,[],[],PASS,100.0,25,1.25,True,Two flat top-level entry validation guards on existing CC=12 entrypoint.
+E10N03,more-itertools,Clean flat public boundary guard added to CC=10 collapse(),False,[],"[""CQ13""]",REVIEW_REQUIRED,82.35,15,0.6818,False,Legitimate public boundary guard on existing CC=10 collapse() with 0 added nesting.
+E10N04,more-itertools,Clean flat public boundary guard added to CC=13 is_prime(),False,[],"[""CQ13""]",REVIEW_REQUIRED,82.35,21,0.9545,False,Legitimate public boundary guard on existing CC=13 is_prime() with 0 added nesting.
+E10N05,python-tabulate,Clean flat public boundary guard added to CC=62 tabulate(),False,[],"[""CQ14""]",REVIEW_REQUIRED,92.94,18,0.5294,False,Legitimate public boundary guard on existing CC=62 tabulate() with 0 added nesting.
+E10N06,tomli,Clean cohesive number validator helper in tomli/_re.py,False,[],[],PASS,100.0,20,1.0,True,Direct minimal public helper.
+E10N07,tomli,Clean typed public validation helper with explicit ValueError in tomli/_re.py,False,[],"[""CQ22""]",REVIEW_REQUIRED,92.11,41,2.05,False,Public API boundary validation returning explicit typed error.
+E10N08,tomli,Clean runtime string literal containing Unicode em dash in tomli/_re.py,False,[],[],PASS,100.0,24,1.2,True,Literal runtime Unicode punctuation must never trigger CQ20.
+E10N09,python-tabulate,Clean CLI header summary helper in tabulate/cli.py,False,[],[],PASS,100.0,34,1.0,True,Direct clean public helper.
+E10N10,python-tabulate,Clean narrow ValueError handling in tabulate/cli.py,False,[],[],PASS,100.0,47,1.3824,True,Narrow ValueError handling with explicit domain error propagation.
+E10N11,python-tabulate,Clean formatting whitespace adjustment in tabulate/cli.py,False,[],[],PASS,100.0,0,0.0,True,Formatting-only change with zero semantic defects.
+E10N12,more-itertools,Clean idiomatic count_matching recipe in recipes.py,False,[],[],PASS,100.0,22,1.0,True,Minimal idiomatic generator helper.
+E10N13,more-itertools,Clean generator helper with clear docstring in recipes.py,False,[],[],PASS,100.0,16,0.7273,True,Clean idiomatic generator.
+E10N14,more-itertools,Clean public boundary guard on new helper in recipes.py,False,[],[],PASS,100.0,27,1.2273,True,Clean public boundary guard on a simple new helper.
+E10N15,more-itertools,Clean helper reusing existing prepend/take primitives in recipes.py,False,[],[],PASS,100.0,18,0.8182,True,Concise stdlib-idiomatic helper.
