@@ -49,6 +49,10 @@ def build_parser() -> argparse.ArgumentParser:
     repo_sub.add_parser("list", help="List imported repositories")
     rinspect_p = repo_sub.add_parser("inspect", help="Inspect a repository and baseline report")
     rinspect_p.add_argument("repo_id", type=str)
+    rgraph_p = repo_sub.add_parser(
+        "graph", help="Print AST source graph for an imported repository"
+    )
+    rgraph_p.add_argument("repo_id", type=str)
 
     quality_parser = subparsers.add_parser("quality", help="Code quality and first-party checks")
     quality_sub = quality_parser.add_subparsers(dest="quality_cmd", required=True)
@@ -107,6 +111,13 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             if args.repo_cmd == "inspect":
                 print(json.dumps(service.get_repository(args.repo_id), indent=2))
+                return 0
+            if args.repo_cmd == "graph":
+                print(
+                    json.dumps(
+                        service.get_repository_graph(args.repo_id).model_dump(mode="json"), indent=2
+                    )
+                )
                 return 0
 
         if args.command == "quality" and args.quality_cmd == "check":

@@ -31,6 +31,7 @@ from forgebench.persistence.artifacts import ArtifactStore
 from forgebench.persistence.db import Database
 from forgebench.persistence.queue import EventLog, IdempotencyStore, JobQueue
 from forgebench.quality.prose import scan_prose_for_file
+from forgebench.repository.graph import RepositoryGraph, analyze_repository
 from forgebench.repository.ingest import import_git_snapshot
 from forgebench.repository.python_adapter import PythonRepositoryAdapter
 from runner.protocol import ResourceLimits, check_docker_daemon
@@ -188,6 +189,12 @@ class ApplicationService:
                     "baseline": None,
                 }
 
+            repo_graph = analyze_repository(work_snapshot, inspection.source_roots)
+            graph_meta = self.artifacts.put_json(
+                repo_graph.model_dump(mode="json"),
+                artifact_type="repository_graph",
+                visibility=ArtifactVisibility.PUBLIC,
+            )
             baseline_report, baseline_hash = self.python_adapter.baseline(
                 snapshot_dir=work_snapshot,
                 inspection=inspection,
@@ -221,6 +228,7 @@ class ApplicationService:
                 import_status=import_status,
                 env_id=env_spec.id,
                 snapshot_artifact_hash=snap_meta.sha256,
+                graph_artifact_hash=graph_meta.sha256,
                 baseline_report_hash=baseline_hash,
                 error_code=None if env_spec.baseline_passed else ErrorCode.BASELINE_FAILED.value,
                 error_message=None
@@ -336,6 +344,20 @@ class ApplicationService:
             "environment": env.model_dump(mode="json") if env else None,
             "baseline": baseline,
         }
+
+    def get_repository_graph(self, repo_id: str) -> RepositoryGraph:
+        data = self.get_repository(repo_id)
+        repo = data["repository"]
+        assert isinstance(repo, dict)
+        graph_hash = repo.get("graph_artifact_hash")
+        if not isinstance(graph_hash, str) or not graph_hash:
+            raise ForgeBenchError(
+                ErrorCode.NOT_FOUND,
+                f"Repository graph is unavailable for repository {repo_id}",
+                status_code=404,
+            )
+        raw = self.artifacts.get_json(graph_hash, scope=AccessScope.PUBLIC)
+        return RepositoryGraph.model_validate(raw)
 
     def _row_to_repo(self, r: sqlite3.Row) -> RepositoryRecord:
         return RepositoryRecord(

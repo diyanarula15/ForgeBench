@@ -131,6 +131,10 @@ def create_app(
     def get_repository(repo_id: str) -> dict[str, object]:
         return svc.get_repository(repo_id)
 
+    @app.get("/v1/repositories/{repo_id}/graph")
+    def get_repository_graph(repo_id: str) -> dict[str, object]:
+        return svc.get_repository_graph(repo_id).model_dump(mode="json")
+
     @app.get("/v1/artifacts/{sha256}")
     def get_artifact(
         sha256: str,
