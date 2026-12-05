@@ -29,6 +29,7 @@ forge = "forgebench.cli:main"
 include = ["forgebench*", "runner*"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = ["tests"]
 addopts = "-ra"
 

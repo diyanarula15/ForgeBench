@@ -5,13 +5,23 @@ from __future__ import annotations
 import uuid
 from collections.abc import Awaitable, Callable
 
-from fastapi import FastAPI, Header, Request, Response
+from fastapi import FastAPI, Header, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict
 
 from forgebench.config import AccessScope, Settings
 from forgebench.domain.errors import ErrorCode, ForgeBenchError
+from forgebench.domain.models import IsolationMode
 from forgebench.service import ApplicationService
+
+
+class ImportRepositoryBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: str
+    commit: str | None = None
+    isolation_mode: IsolationMode | None = None
 
 
 def create_app(
@@ -58,10 +68,8 @@ def create_app(
         )
         return JSONResponse(status_code=500, content=err.to_response_body(req_id))
 
-    def resolve_scope(
-        x_forgebench_operator_token: str | None = Header(default=None),
-    ) -> AccessScope:
-        return svc.settings.resolve_scope(x_forgebench_operator_token)
+    def resolve_scope(token: str | None) -> AccessScope:
+        return svc.settings.resolve_scope(token)
 
     @app.get("/v1/health")
     def get_health() -> dict[str, object]:
@@ -70,6 +78,58 @@ def create_app(
     @app.get("/v1/policies")
     def get_policies() -> dict[str, object]:
         return {"items": svc.list_policies()}
+
+    @app.post("/v1/repositories", status_code=202)
+    def post_repository(
+        body: ImportRepositoryBody,
+        idempotency_key: str | None = Header(default=None),
+        x_forgebench_operator_token: str | None = Header(default=None),
+    ) -> JSONResponse:
+        scope = resolve_scope(x_forgebench_operator_token)
+        payload = body.model_dump(mode="json")
+        if idempotency_key:
+            cached = svc.idempotency.lookup(
+                scope="post_repositories", key=idempotency_key, payload=payload
+            )
+            if cached is not None:
+                return JSONResponse(status_code=cached[0], content=cached[1])
+
+        result = svc.import_repository(
+            body.source,
+            commit=body.commit,
+            allow_local_paths=(scope == AccessScope.OPERATOR),
+            isolation_mode=body.isolation_mode,
+        )
+        repo_data = result["repository"]
+        assert isinstance(repo_data, dict)
+        response_body: dict[str, object] = {
+            "job_id": str(uuid.uuid4()),
+            "status_url": f"/v1/repositories/{repo_data['id']}",
+            **result,
+        }
+        if idempotency_key:
+            svc.idempotency.save(
+                scope="post_repositories",
+                key=idempotency_key,
+                payload=payload,
+                status_code=202,
+                response=response_body,
+            )
+        return JSONResponse(status_code=202, content=response_body)
+
+    @app.get("/v1/repositories")
+    def list_repositories(
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+    ) -> dict[str, object]:
+        items = [
+            r.model_dump(mode="json") for r in svc.list_repositories(limit=limit, offset=offset)
+        ]
+        return {"items": items, "limit": limit, "offset": offset}
+
+    @app.get("/v1/repositories/{repo_id}")
+    def get_repository(repo_id: str) -> dict[str, object]:
+        return svc.get_repository(repo_id)
 
     @app.get("/v1/artifacts/{sha256}")
     def get_artifact(
