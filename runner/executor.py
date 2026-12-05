@@ -310,7 +310,14 @@ class RestrictedRunner:
             )
 
         execution_id = str(uuid.uuid4())
-        stage_root = Path(tempfile.mkdtemp(prefix="forgebench_run_"))
+        if request.isolation_mode == IsolationMode.DOCKER_VM_ISOLATED and sys.platform == "darwin":
+            docker_stage_base = Path.home() / ".cache" / "forgebench-runner"
+            docker_stage_base.mkdir(parents=True, exist_ok=True)
+            stage_root = Path(
+                tempfile.mkdtemp(prefix="forgebench_run_", dir=str(docker_stage_base))
+            )
+        else:
+            stage_root = Path(tempfile.mkdtemp(prefix="forgebench_run_"))
         work_dir = stage_root / "workspace"
         report_dir = stage_root / "reports"
         report_dir.mkdir(parents=True, exist_ok=True)
@@ -474,6 +481,7 @@ class RestrictedRunner:
                 status_code=503,
             )
 
+        container_name = f"forgebench-run-{execution_id[:12]}"
         junit_container = "/reports/junit.xml"
         pytest_tail = [arg for arg in request.test_argv[3:] if arg != "-q"]
         src_roots = _discover_src_roots(work_dir)
@@ -482,12 +490,15 @@ class RestrictedRunner:
             "docker",
             "run",
             "--rm",
+            f"--name={container_name}",
+            "--label=forgebench=runner",
             "--network=none",
             "--read-only",
             "--cap-drop=ALL",
             "--security-opt=no-new-privileges",
             "--user=65534:65534",
             f"--memory={request.limits.memory_mb}m",
+            f"--memory-swap={request.limits.memory_mb}m",
             f"--cpus={request.limits.cpu_count}",
             f"--pids-limit={request.limits.pid_limit}",
             "--tmpfs=/tmp:rw,noexec,nosuid,size=128m",
@@ -497,6 +508,8 @@ class RestrictedRunner:
             f"{report_dir}:/reports:rw",
             "-w",
             "/work",
+            "-e",
+            "HOME=/tmp",
             "-e",
             f"PYTHONPATH={pypath}",
             "-e",
@@ -532,6 +545,13 @@ class RestrictedRunner:
             exit_code = 124
             stdout_bytes = exc.stdout if isinstance(exc.stdout, bytes) else b""
             stderr_bytes = exc.stderr if isinstance(exc.stderr, bytes) else b""
+            # Explicitly remove the timed-out container inside the Docker daemon so no orphan remains.
+            subprocess.run(
+                ["docker", "rm", "-f", container_name],
+                capture_output=True,
+                timeout=15,
+                check=False,
+            )
 
         duration = round(time.monotonic() - started, 4)
         outcomes = parse_junit_xml(report_dir / "junit.xml")

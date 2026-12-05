@@ -204,6 +204,7 @@ def evaluate_candidate_patch(
                 reference_volumes=reference_volumes,
                 profile="candidate",
                 mutated_base_patch=contract.mutated_base_patch,
+                visible_test_code=qa_test_code,
             )
             q_meta = artifacts.put_json(
                 q_report.model_dump(mode="json"),

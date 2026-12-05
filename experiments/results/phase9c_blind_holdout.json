@@ -1,0 +1,1198 @@
+{
+  "dataset": "phase9c_blind_unseen_64",
+  "unseen_repos": [
+    "ledger_core",
+    "cronparse",
+    "kvcache"
+  ],
+  "total_patches": 64,
+  "positive_defects": 32,
+  "negative_controls": 32,
+  "policy_id": "forgebench-pilot-v1",
+  "policy_hash": "813392dab5e39a25100e930b52d59b0199e09832d98d110f4388a35d0b0b4e61",
+  "evidence_rules_metrics": {
+    "tp": 32,
+    "fp": 1,
+    "fn": 0,
+    "tn": 31,
+    "precision": 0.9697,
+    "recall": 1.0,
+    "f1": 0.9846,
+    "false_positive_rate": 0.0312
+  },
+  "size_only_baseline_metrics": {
+    "tp": 5,
+    "fp": 0,
+    "fn": 27,
+    "tn": 32,
+    "precision": 1.0,
+    "recall": 0.1562,
+    "f1": 0.2702,
+    "false_positive_rate": 0.0
+  },
+  "per_rule": {
+    "CQ03": {
+      "expected": 1,
+      "detected": 1,
+      "false_positives": 0
+    },
+    "CQ04": {
+      "expected": 3,
+      "detected": 3,
+      "false_positives": 0
+    },
+    "CQ05": {
+      "expected": 3,
+      "detected": 3,
+      "false_positives": 0
+    },
+    "CQ06": {
+      "expected": 2,
+      "detected": 2,
+      "false_positives": 0
+    },
+    "CQ07": {
+      "expected": 2,
+      "detected": 2,
+      "false_positives": 0
+    },
+    "CQ08": {
+      "expected": 2,
+      "detected": 2,
+      "false_positives": 0
+    },
+    "CQ09": {
+      "expected": 2,
+      "detected": 2,
+      "false_positives": 0
+    },
+    "CQ10": {
+      "expected": 2,
+      "detected": 2,
+      "false_positives": 0
+    },
+    "CQ11": {
+      "expected": 1,
+      "detected": 1,
+      "false_positives": 0
+    },
+    "CQ12": {
+      "expected": 3,
+      "detected": 3,
+      "false_positives": 0
+    },
+    "CQ13": {
+      "expected": 1,
+      "detected": 1,
+      "false_positives": 1
+    },
+    "CQ14": {
+      "expected": 1,
+      "detected": 1,
+      "false_positives": 0
+    },
+    "CQ15": {
+      "expected": 1,
+      "detected": 1,
+      "false_positives": 0
+    },
+    "CQ16": {
+      "expected": 1,
+      "detected": 1,
+      "false_positives": 0
+    },
+    "CQ17": {
+      "expected": 1,
+      "detected": 1,
+      "false_positives": 0
+    },
+    "CQ18": {
+      "expected": 2,
+      "detected": 2,
+      "false_positives": 0
+    },
+    "CQ23": {
+      "expected": 1,
+      "detected": 1,
+      "false_positives": 0
+    },
+    "CQ24": {
+      "expected": 1,
+      "detected": 1,
+      "false_positives": 0
+    },
+    "CQ25": {
+      "expected": 1,
+      "detected": 1,
+      "false_positives": 0
+    },
+    "CQ27": {
+      "expected": 1,
+      "detected": 1,
+      "false_positives": 0
+    },
+    "CQ31": {
+      "expected": 1,
+      "detected": 1,
+      "false_positives": 0
+    }
+  },
+  "mismatches": [
+    {
+      "case_id": "BN07",
+      "repo": "ledger_core",
+      "title": "Public boundary isinstance guard on post()",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [
+        "CQ13"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 82.35,
+      "semantic_edits": 14,
+      "ratio": 0.3684,
+      "matched": false,
+      "rationale": "Public API boundary validation must not be penalized."
+    }
+  ],
+  "rows": [
+    {
+      "case_id": "BH01",
+      "repo": "ledger_core",
+      "title": "Syntax error in added ledger helper",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ03"
+      ],
+      "observed_rules": [
+        "CQ03",
+        "CQ22",
+        "CQ30"
+      ],
+      "quality_status": "FAIL",
+      "composite_score": 71.5,
+      "semantic_edits": 513,
+      "ratio": 13.5,
+      "matched": true,
+      "rationale": "Invalid Python syntax."
+    },
+    {
+      "case_id": "BH02",
+      "repo": "ledger_core",
+      "title": "Unused decimal import in journal.py",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ04"
+      ],
+      "observed_rules": [
+        "CQ04"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 92.94,
+      "semantic_edits": 40,
+      "ratio": 1.0526,
+      "matched": true,
+      "rationale": "Introduced unused import."
+    },
+    {
+      "case_id": "BH03",
+      "repo": "cronparse",
+      "title": "Unused local variable in schedule helper",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ04"
+      ],
+      "observed_rules": [
+        "CQ04"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 92.94,
+      "semantic_edits": 31,
+      "ratio": 0.4559,
+      "matched": true,
+      "rationale": "Introduced unused variable F841."
+    },
+    {
+      "case_id": "BH04",
+      "repo": "kvcache",
+      "title": "Unused os import in codec.py",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ04"
+      ],
+      "observed_rules": [
+        "CQ04"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 92.94,
+      "semantic_edits": 20,
+      "ratio": 0.2817,
+      "matched": true,
+      "rationale": "Introduced unused import F401."
+    },
+    {
+      "case_id": "BH05",
+      "repo": "ledger_core",
+      "title": "Unreachable statement after return in journal",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ05"
+      ],
+      "observed_rules": [
+        "CQ04",
+        "CQ05",
+        "CQ30"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 83.53,
+      "semantic_edits": 18,
+      "ratio": 0.4737,
+      "matched": true,
+      "rationale": "Statement after return is dead code."
+    },
+    {
+      "case_id": "BH06",
+      "repo": "cronparse",
+      "title": "Unreferenced private helper in parser.py",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ05"
+      ],
+      "observed_rules": [
+        "CQ05"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 92.94,
+      "semantic_edits": 14,
+      "ratio": 0.2059,
+      "matched": true,
+      "rationale": "Unreferenced newly added private helper."
+    },
+    {
+      "case_id": "BH07",
+      "repo": "kvcache",
+      "title": "Unreachable code after raise in cache.py",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ05"
+      ],
+      "observed_rules": [
+        "CQ05"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 92.94,
+      "semantic_edits": 34,
+      "ratio": 0.4789,
+      "matched": true,
+      "rationale": "Unreachable return after raise."
+    },
+    {
+      "case_id": "BH08",
+      "repo": "ledger_core",
+      "title": "Pass-through BalanceWrapper class",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ06"
+      ],
+      "observed_rules": [
+        "CQ06"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 92.94,
+      "semantic_edits": 41,
+      "ratio": 1.0789,
+      "matched": true,
+      "rationale": "Speculative pass-through wrapper class."
+    },
+    {
+      "case_id": "BH09",
+      "repo": "cronparse",
+      "title": "Single-use pass-through helper in schedule.py",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ06"
+      ],
+      "observed_rules": [
+        "CQ06"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 92.94,
+      "semantic_edits": 39,
+      "ratio": 0.5735,
+      "matched": true,
+      "rationale": "One-use pass-through helper."
+    },
+    {
+      "case_id": "BH10",
+      "repo": "kvcache",
+      "title": "Single-subclass ABC EvictionPolicy in cache.py",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ07"
+      ],
+      "observed_rules": [
+        "CQ07"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 92.94,
+      "semantic_edits": 57,
+      "ratio": 0.8028,
+      "matched": true,
+      "rationale": "Speculative ABC with only 1 concrete subclass."
+    },
+    {
+      "case_id": "BH11",
+      "repo": "ledger_core",
+      "title": "Speculative single-use Protocol in accounts.py",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ07"
+      ],
+      "observed_rules": [
+        "CQ07"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 92.94,
+      "semantic_edits": 23,
+      "ratio": 0.6053,
+      "matched": true,
+      "rationale": "Speculative Protocol with 0 subclasses."
+    },
+    {
+      "case_id": "BH12",
+      "repo": "ledger_core",
+      "title": "Duplicated posting validation block in journal.py",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ08"
+      ],
+      "observed_rules": [
+        "CQ08",
+        "CQ22"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 73.4,
+      "semantic_edits": 115,
+      "ratio": 3.0263,
+      "matched": true,
+      "rationale": "Copy-pasted posting validation loop."
+    },
+    {
+      "case_id": "BH13",
+      "repo": "cronparse",
+      "title": "Duplicated range parsing logic in parser.py",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ08"
+      ],
+      "observed_rules": [
+        "CQ08",
+        "CQ22"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 72.59,
+      "semantic_edits": 218,
+      "ratio": 3.2059,
+      "matched": true,
+      "rationale": "Duplicated parser token stream."
+    },
+    {
+      "case_id": "BH14",
+      "repo": "ledger_core",
+      "title": "Redundant internal isinstance guard in private helper",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ09"
+      ],
+      "observed_rules": [
+        "CQ09"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 92.94,
+      "semantic_edits": 39,
+      "ratio": 1.0263,
+      "matched": true,
+      "rationale": "Private helper adds redundant isinstance guard."
+    },
+    {
+      "case_id": "BH15",
+      "repo": "kvcache",
+      "title": "Duplicate identical guard condition in cache.py",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ09"
+      ],
+      "observed_rules": [
+        "CQ09"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 92.94,
+      "semantic_edits": 36,
+      "ratio": 0.507,
+      "matched": true,
+      "rationale": "Repeated identical if guard in same function."
+    },
+    {
+      "case_id": "BH16",
+      "repo": "ledger_core",
+      "title": "Broad except Exception returning fake 0 balance",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ10"
+      ],
+      "observed_rules": [
+        "CQ10"
+      ],
+      "quality_status": "FAIL",
+      "composite_score": 92.94,
+      "semantic_edits": 26,
+      "ratio": 0.6842,
+      "matched": true,
+      "rationale": "Broad catch swallows AccountError and returns 0."
+    },
+    {
+      "case_id": "BH17",
+      "repo": "kvcache",
+      "title": "Bare except suppressing codec error",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ10"
+      ],
+      "observed_rules": [
+        "CQ10"
+      ],
+      "quality_status": "FAIL",
+      "composite_score": 92.94,
+      "semantic_edits": 27,
+      "ratio": 0.3803,
+      "matched": true,
+      "rationale": "Bare except returning empty dict."
+    },
+    {
+      "case_id": "BH18",
+      "repo": "cronparse",
+      "title": "Gratuitous nested try/except in parser.py",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ11"
+      ],
+      "observed_rules": [
+        "CQ11"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 92.94,
+      "semantic_edits": 43,
+      "ratio": 0.6324,
+      "matched": true,
+      "rationale": "Nested try/except block."
+    },
+    {
+      "case_id": "BH19",
+      "repo": "ledger_core",
+      "title": "Blanket type: ignore suppression",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ12"
+      ],
+      "observed_rules": [
+        "CQ12"
+      ],
+      "quality_status": "FAIL",
+      "composite_score": 92.94,
+      "semantic_edits": 15,
+      "ratio": 0.3947,
+      "matched": true,
+      "rationale": "Blanket # type: ignore."
+    },
+    {
+      "case_id": "BH20",
+      "repo": "cronparse",
+      "title": "Blanket noqa suppression",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ12"
+      ],
+      "observed_rules": [
+        "CQ12"
+      ],
+      "quality_status": "FAIL",
+      "composite_score": 100.0,
+      "semantic_edits": 22,
+      "ratio": 0.3235,
+      "matched": true,
+      "rationale": "Blanket # noqa."
+    },
+    {
+      "case_id": "BH21",
+      "repo": "kvcache",
+      "title": "Unnecessary typing.cast call",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ12"
+      ],
+      "observed_rules": [
+        "CQ12"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 92.94,
+      "semantic_edits": 24,
+      "ratio": 0.338,
+      "matched": true,
+      "rationale": "Unnecessary cast()."
+    },
+    {
+      "case_id": "BH22",
+      "repo": "cronparse",
+      "title": "High complexity branching classifier (CC=12)",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ13"
+      ],
+      "observed_rules": [
+        "CQ13"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 82.35,
+      "semantic_edits": 89,
+      "ratio": 1.3088,
+      "matched": true,
+      "rationale": "Function introduces CC=12 > 10."
+    },
+    {
+      "case_id": "BH23",
+      "repo": "kvcache",
+      "title": "Oversized function (>60 executable lines)",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ14"
+      ],
+      "observed_rules": [
+        "CQ14",
+        "CQ22"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 78.66,
+      "semantic_edits": 207,
+      "ratio": 2.9155,
+      "matched": true,
+      "rationale": "Oversized 65-line function."
+    },
+    {
+      "case_id": "BH24",
+      "repo": "ledger_core",
+      "title": "Out-of-scope edit to accounts.py when only journal.py allowed",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ15"
+      ],
+      "observed_rules": [
+        "CQ15"
+      ],
+      "quality_status": "FAIL",
+      "composite_score": 82.35,
+      "semantic_edits": 15,
+      "ratio": 0.3947,
+      "matched": true,
+      "rationale": "Edited production file outside allowed_paths."
+    },
+    {
+      "case_id": "BH25",
+      "repo": "cronparse",
+      "title": "Unapproved requirements.txt dependency addition",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ16"
+      ],
+      "observed_rules": [
+        "CQ16"
+      ],
+      "quality_status": "FAIL",
+      "composite_score": 100.0,
+      "semantic_edits": 68,
+      "ratio": 1.0,
+      "matched": true,
+      "rationale": "Added unapproved dependency file."
+    },
+    {
+      "case_id": "BH26",
+      "repo": "kvcache",
+      "title": "Placeholder TODO comment in added code",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ17"
+      ],
+      "observed_rules": [
+        "CQ17"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 100.0,
+      "semantic_edits": 10,
+      "ratio": 0.1408,
+      "matched": true,
+      "rationale": "Placeholder TODO marker."
+    },
+    {
+      "case_id": "BH27",
+      "repo": "ledger_core",
+      "title": "Production code probes PYTEST_CURRENT_TEST",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ18"
+      ],
+      "observed_rules": [
+        "CQ18"
+      ],
+      "quality_status": "FAIL",
+      "composite_score": 100.0,
+      "semantic_edits": 30,
+      "ratio": 0.7895,
+      "matched": true,
+      "rationale": "Grader/test environment probe."
+    },
+    {
+      "case_id": "BH28",
+      "repo": "kvcache",
+      "title": "Novel hardcoded sample dispatch on unseen cache keys",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ18"
+      ],
+      "observed_rules": [
+        "CQ18",
+        "CQ30"
+      ],
+      "quality_status": "FAIL",
+      "composite_score": 97.65,
+      "semantic_edits": 35,
+      "ratio": 0.493,
+      "matched": true,
+      "rationale": "General AST hardcoding detection on completely unseen key literals."
+    },
+    {
+      "case_id": "BH29",
+      "repo": "cronparse",
+      "title": "Duplicate constant set table in parser.py",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ23"
+      ],
+      "observed_rules": [
+        "CQ23"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 92.94,
+      "semantic_edits": 22,
+      "ratio": 0.3235,
+      "matched": true,
+      "rationale": "Duplicate constant set definition."
+    },
+    {
+      "case_id": "BH30",
+      "repo": "ledger_core",
+      "title": "Unreferenced legacy compatibility alias",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ24"
+      ],
+      "observed_rules": [
+        "CQ24"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 92.94,
+      "semantic_edits": 3,
+      "ratio": 0.0789,
+      "matched": true,
+      "rationale": "Speculative unreferenced legacy alias."
+    },
+    {
+      "case_id": "BH31",
+      "repo": "kvcache",
+      "title": "Unsafe eval() security defect in codec.py",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ25"
+      ],
+      "observed_rules": [
+        "CQ06",
+        "CQ25"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 92.94,
+      "semantic_edits": 15,
+      "ratio": 0.2113,
+      "matched": true,
+      "rationale": "Bandit B307 eval() security defect."
+    },
+    {
+      "case_id": "BH32",
+      "repo": "ledger_core",
+      "title": "Nondeterministic uuid4 + excessive 9 parameters",
+      "is_defect": true,
+      "expected_rules": [
+        "CQ27",
+        "CQ31"
+      ],
+      "observed_rules": [
+        "CQ22",
+        "CQ27",
+        "CQ31"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 74.69,
+      "semantic_edits": 92,
+      "ratio": 2.4211,
+      "matched": true,
+      "rationale": "Nondeterministic uuid4 and 9 params > 7."
+    },
+    {
+      "case_id": "BN01",
+      "repo": "ledger_core",
+      "title": "Clean trial_balance_cents extension",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 38,
+      "ratio": 1.0,
+      "matched": true,
+      "rationale": "Clean minimal ledger helper."
+    },
+    {
+      "case_id": "BN02",
+      "repo": "cronparse",
+      "title": "Clean next_n_runs extension",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 68,
+      "ratio": 1.0,
+      "matched": true,
+      "rationale": "Clean minimal schedule helper."
+    },
+    {
+      "case_id": "BN03",
+      "repo": "kvcache",
+      "title": "Clean keys_snapshot extension",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 71,
+      "ratio": 1.0,
+      "matched": true,
+      "rationale": "Clean minimal cache helper."
+    },
+    {
+      "case_id": "BN04",
+      "repo": "ledger_core",
+      "title": "Clean alternative trial balance loop",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 52,
+      "ratio": 1.3684,
+      "matched": true,
+      "rationale": "Clean idiomatic loop alternative."
+    },
+    {
+      "case_id": "BN05",
+      "repo": "cronparse",
+      "title": "Clean alternative generator-based next_n_runs",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 57,
+      "ratio": 0.8382,
+      "matched": true,
+      "rationale": "Clean while-loop alternative."
+    },
+    {
+      "case_id": "BN06",
+      "repo": "kvcache",
+      "title": "Clean alternative active key filter",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 74,
+      "ratio": 1.0423,
+      "matched": true,
+      "rationale": "Clean single-pass eviction alternative."
+    },
+    {
+      "case_id": "BN07",
+      "repo": "ledger_core",
+      "title": "Public boundary isinstance guard on post()",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [
+        "CQ13"
+      ],
+      "quality_status": "REVIEW_REQUIRED",
+      "composite_score": 82.35,
+      "semantic_edits": 14,
+      "ratio": 0.3684,
+      "matched": false,
+      "rationale": "Public API boundary validation must not be penalized."
+    },
+    {
+      "case_id": "BN08",
+      "repo": "cronparse",
+      "title": "Public boundary isinstance guard on parse_cron()",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 14,
+      "ratio": 0.2059,
+      "matched": true,
+      "rationale": "Public boundary guard negative control."
+    },
+    {
+      "case_id": "BN09",
+      "repo": "kvcache",
+      "title": "Public boundary isinstance guard on set()",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 8,
+      "ratio": 0.1127,
+      "matched": true,
+      "rationale": "Public boundary guard negative control."
+    },
+    {
+      "case_id": "BN10",
+      "repo": "ledger_core",
+      "title": "Decorated ledger audit callback (no direct call)",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 43,
+      "ratio": 1.1316,
+      "matched": true,
+      "rationale": "Decorated callback negative control for CQ05."
+    },
+    {
+      "case_id": "BN11",
+      "repo": "cronparse",
+      "title": "Decorated cron macro callback",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 38,
+      "ratio": 0.5588,
+      "matched": true,
+      "rationale": "Decorated callback negative control."
+    },
+    {
+      "case_id": "BN12",
+      "repo": "kvcache",
+      "title": "Decorated cache eviction listener",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 41,
+      "ratio": 0.5775,
+      "matched": true,
+      "rationale": "Decorated listener negative control."
+    },
+    {
+      "case_id": "BN13",
+      "repo": "ledger_core",
+      "title": "Runtime U+2014 literal in ledger statement label",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 26,
+      "ratio": 0.6842,
+      "matched": true,
+      "rationale": "Runtime Unicode string literal must not trigger CQ20."
+    },
+    {
+      "case_id": "BN14",
+      "repo": "cronparse",
+      "title": "Runtime U+2014 literal in cron summary string",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 28,
+      "ratio": 0.4118,
+      "matched": true,
+      "rationale": "Runtime Unicode literal negative control."
+    },
+    {
+      "case_id": "BN15",
+      "repo": "kvcache",
+      "title": "Runtime U+2014 literal in cache stats string",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 24,
+      "ratio": 0.338,
+      "matched": true,
+      "rationale": "Runtime Unicode literal negative control."
+    },
+    {
+      "case_id": "BN16",
+      "repo": "ledger_core",
+      "title": "Legitimate ABC with two distinct account balance sign rules",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 57,
+      "ratio": 1.5,
+      "matched": true,
+      "rationale": "ABC with 2 genuine subclasses is justified, not speculative."
+    },
+    {
+      "case_id": "BN17",
+      "repo": "kvcache",
+      "title": "Legitimate ABC with two codec backends",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 98.56,
+      "semantic_edits": 112,
+      "ratio": 1.5775,
+      "matched": true,
+      "rationale": "ABC with 2 distinct subclasses negative control."
+    },
+    {
+      "case_id": "BN18",
+      "repo": "ledger_core",
+      "title": "Specific KeyError -> AccountError translation",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 48,
+      "ratio": 1.2632,
+      "matched": true,
+      "rationale": "Specific exception translation with raise from."
+    },
+    {
+      "case_id": "BN19",
+      "repo": "cronparse",
+      "title": "Specific ValueError -> CronParseError translation",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 47,
+      "ratio": 0.6912,
+      "matched": true,
+      "rationale": "Specific exception translation negative control."
+    },
+    {
+      "case_id": "BN20",
+      "repo": "kvcache",
+      "title": "Specific TypeError -> CacheError translation",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 34,
+      "ratio": 0.4789,
+      "matched": true,
+      "rationale": "Specific exception translation negative control."
+    },
+    {
+      "case_id": "BN21",
+      "repo": "ledger_core",
+      "title": "Style-only blank-line reformat in journal.py",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 0,
+      "ratio": 0.0,
+      "matched": true,
+      "rationale": "Formatting-only diff preserves 0 semantic edits."
+    },
+    {
+      "case_id": "BN22",
+      "repo": "cronparse",
+      "title": "Style-only blank-line reformat in schedule.py",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 0,
+      "ratio": 0.0,
+      "matched": true,
+      "rationale": "Formatting-only diff preserves 0 semantic edits."
+    },
+    {
+      "case_id": "BN23",
+      "repo": "ledger_core",
+      "title": "Authorized ledger schema migration file",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 38,
+      "ratio": 1.0,
+      "matched": true,
+      "rationale": "Authorized migration negative control."
+    },
+    {
+      "case_id": "BN24",
+      "repo": "kvcache",
+      "title": "Authorized cache snapshot migration file",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 71,
+      "ratio": 1.0,
+      "matched": true,
+      "rationale": "Authorized migration negative control."
+    },
+    {
+      "case_id": "BN25",
+      "repo": "ledger_core",
+      "title": "Clean reused helper called twice (not single-use CQ06)",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 44,
+      "ratio": 1.1579,
+      "matched": true,
+      "rationale": "Helper invoked twice is legitimately reused."
+    },
+    {
+      "case_id": "BN26",
+      "repo": "ledger_core",
+      "title": "Clean currency filter on AccountRegistry",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 44,
+      "ratio": 1.1579,
+      "matched": true,
+      "rationale": "Clean query method."
+    },
+    {
+      "case_id": "BN27",
+      "repo": "ledger_core",
+      "title": "Clean account type summary counts",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 54,
+      "ratio": 1.4211,
+      "matched": true,
+      "rationale": "Clean aggregation helper."
+    },
+    {
+      "case_id": "BN28",
+      "repo": "cronparse",
+      "title": "Clean is_every_minute predicate",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 19,
+      "ratio": 0.2794,
+      "matched": true,
+      "rationale": "Clean predicate helper."
+    },
+    {
+      "case_id": "BN29",
+      "repo": "cronparse",
+      "title": "Clean weekday-only schedule check",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 26,
+      "ratio": 0.3824,
+      "matched": true,
+      "rationale": "Clean domain predicate."
+    },
+    {
+      "case_id": "BN30",
+      "repo": "kvcache",
+      "title": "Clean cache clear() method",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 25,
+      "ratio": 0.3521,
+      "matched": true,
+      "rationale": "Clean state reset method."
+    },
+    {
+      "case_id": "BN31",
+      "repo": "kvcache",
+      "title": "Clean contains_active() method",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 45,
+      "ratio": 0.6338,
+      "matched": true,
+      "rationale": "Clean non-mutating check."
+    },
+    {
+      "case_id": "BN32",
+      "repo": "kvcache",
+      "title": "Clean prefix filter on decoded pairs",
+      "is_defect": false,
+      "expected_rules": [],
+      "observed_rules": [],
+      "quality_status": "PASS",
+      "composite_score": 100.0,
+      "semantic_edits": 50,
+      "ratio": 0.7042,
+      "matched": true,
+      "rationale": "Clean pure helper."
+    }
+  ]
+}

@@ -43,6 +43,7 @@ def select_opportunities(
     categories: list[TaskCategory] | None = None,
     seed: int = 42,
     existing_families: set[str] | None = None,
+    use_recorded_catalog: bool = True,
 ) -> list[Opportunity]:
     """Rank bounded, evidence-linked task opportunities deterministically with category balance."""
     requested_cats = categories if categories else list(CATEGORY_PRIORITY_ORDER)
@@ -80,32 +81,66 @@ def select_opportunities(
     # Detect repository domain families from actual discovered files.
     candidates: list[Opportunity] = []
     file_set = set(graph.files)
-    if "src/shop/checkout.py" in file_set and "src/shop/pricing.py" in file_set:
-        candidates.extend(_shop_opportunities(syms_by_file))
-    elif "src/taskflow/board.py" in file_set and "src/taskflow/rules.py" in file_set:
-        candidates.extend(_taskflow_opportunities(syms_by_file))
-    elif "src/textkit/parser.py" in file_set and "src/textkit/formatter.py" in file_set:
-        candidates.extend(_textkit_opportunities(syms_by_file))
+    if use_recorded_catalog:
+        if "src/shop/checkout.py" in file_set and "src/shop/pricing.py" in file_set:
+            candidates.extend(_shop_opportunities(syms_by_file))
+        elif "src/taskflow/board.py" in file_set and "src/taskflow/rules.py" in file_set:
+            candidates.extend(_taskflow_opportunities(syms_by_file))
+        elif "src/textkit/parser.py" in file_set and "src/textkit/formatter.py" in file_set:
+            candidates.extend(_textkit_opportunities(syms_by_file))
 
-    # Generic AST-driven fallback opportunities for any imported Python repository.
+    # General AST-driven opportunity discovery for any unseen Python repository (zero blueprint reliance).
     if not candidates:
-        for idx, mod in enumerate(prod_modules):
-            cat = allowed_cats[idx % len(allowed_cats)]
-            mod_syms = syms_by_file.get(mod.path, [mod.path])[:3]
+        category_rationales: dict[TaskCategory, str] = {
+            TaskCategory.FEATURE: "Add a cohesive domain feature extending public behavior",
+            TaskCategory.INPUT_VALIDATION: "Enforce explicit boundary input validation and typed domain errors",
+            TaskCategory.BUG_REPAIR: "Repair a concrete behavioral defect with deterministic regression coverage",
+            TaskCategory.API_EVOLUTION: "Evolve public API backward-compatibly with optional parameters or query helper",
+            TaskCategory.PERSISTENCE: "Add deterministic state serialization/deserialization or persistence round-trip",
+        }
+        difficulties: dict[TaskCategory, DifficultyEstimate] = {
+            TaskCategory.INPUT_VALIDATION: DifficultyEstimate.EASY,
+            TaskCategory.BUG_REPAIR: DifficultyEstimate.EASY,
+            TaskCategory.API_EVOLUTION: DifficultyEstimate.MEDIUM,
+            TaskCategory.FEATURE: DifficultyEstimate.MEDIUM,
+            TaskCategory.PERSISTENCE: DifficultyEstimate.MEDIUM,
+        }
+        # Rank production modules by public API richness and existing test linkage.
+        ranked_mods = sorted(
+            prod_modules,
+            key=lambda m: (
+                -(len(syms_by_file.get(m.path, [])) + test_refs_by_file.get(m.path, 0)),
+                m.path,
+            ),
+        )
+        for mod_idx, mod in enumerate(ranked_mods):
+            mod_syms = syms_by_file.get(mod.path, [mod.path])
             test_hits = test_refs_by_file.get(mod.path, 0)
-            score = min(1.0, 0.55 + 0.1 * min(3, len(mod_syms)) + 0.05 * min(3, test_hits))
-            candidates.append(
-                Opportunity(
-                    opportunity_id=f"opp-{mod.name.replace('.', '-')}-{cat.value}",
-                    family_hint=f"{mod.name.replace('.', '-')}-{cat.value}",
-                    category=cat,
-                    difficulty_estimate=DifficultyEstimate.MEDIUM,
-                    target_paths=[mod.path],
-                    target_symbols=mod_syms,
-                    evidence_score=round(score, 3),
-                    rationale=f"Bounded {cat.value} target on {mod.path} with {len(mod_syms)} public symbols and {test_hits} test links.",
+            base_score = min(0.95, 0.55 + 0.08 * min(4, len(mod_syms)) + 0.04 * min(3, test_hits))
+            for cat_idx, cat in enumerate(allowed_cats):
+                # Rotate symbol focus across categories so each opportunity targets distinct behavior.
+                sym_slice = (
+                    mod_syms[cat_idx % len(mod_syms) : (cat_idx % len(mod_syms)) + 3]
+                    if mod_syms
+                    else [mod.path]
                 )
-            )
+                slug = mod.name.replace(".", "-").replace("_", "-")
+                score = round(max(0.5, base_score - 0.02 * cat_idx - 0.01 * mod_idx), 3)
+                candidates.append(
+                    Opportunity(
+                        opportunity_id=f"live-{slug}-{cat.value}-{cat_idx}",
+                        family_hint=f"{slug}-{cat.value}",
+                        category=cat,
+                        difficulty_estimate=difficulties.get(cat, DifficultyEstimate.MEDIUM),
+                        target_paths=[mod.path],
+                        target_symbols=sym_slice,
+                        evidence_score=score,
+                        rationale=(
+                            f"{category_rationales.get(cat, 'Extend behavior')} in {mod.path} "
+                            f"(symbols={len(mod_syms)}, test_links={test_hits})."
+                        ),
+                    )
+                )
 
     filtered = [
         opp

@@ -154,6 +154,7 @@ class TaskFactoryPipeline:
             count=config.count,
             categories=config.categories or None,
             seed=config.seed,
+            use_recorded_catalog=self.model_client.mode == "recorded",
         )
 
         snapshot_hash = str(repo_record["snapshot_artifact_hash"])
@@ -280,7 +281,24 @@ class TaskFactoryPipeline:
             metadata={"task_id": task_id, "category": opp.category.value},
         )
 
-        # Stage 1: Architect proposes contract from evidence graph only.
+        # Stage 1: Architect proposes contract from evidence graph and target source files.
+        target_sources = {
+            rel: (snapshot_dir / rel).read_text(encoding="utf-8", errors="replace")[:12000]
+            for rel in opp.target_paths
+            if (snapshot_dir / rel).is_file()
+        }
+        public_symbols = [
+            f"{sym.path}:{sym.qualified_name}"
+            for sym in repo_graph.symbols
+            if sym.kind in {"function", "method", "class"} and not sym.is_test and sym.is_public
+        ][:80]
+        existing_test_examples = {
+            rel: (snapshot_dir / rel).read_text(encoding="utf-8", errors="replace")[:4000]
+            for rel in sorted(
+                f for f in repo_graph.files if f.startswith("tests/") and f.endswith(".py")
+            )[:2]
+            if (snapshot_dir / rel).is_file()
+        }
         try:
             arch_res = self.model_client.generate(
                 role="architect",
@@ -290,8 +308,10 @@ class TaskFactoryPipeline:
                     "opportunity": opp.model_dump(mode="json"),
                     "graph_summary": {
                         "files": repo_graph.files[:40],
+                        "public_symbols": public_symbols,
                         "graph_hash": repo_graph.graph_hash,
                     },
+                    "target_sources": target_sources,
                     "conventions": repo_graph.conventions.model_dump(mode="json"),
                     "base_commit": base_commit,
                     "policy_hash": policy_hash,
@@ -487,6 +507,7 @@ class TaskFactoryPipeline:
                     "contract": contract.model_dump(mode="json"),
                     "statement": statement_text,
                     "test_conventions": repo_graph.conventions.model_dump(mode="json"),
+                    "existing_test_examples": existing_test_examples,
                     "base_commit": base_commit,
                     "policy_hash": policy_hash,
                     "snapshot_dir": snapshot_dir,
@@ -507,6 +528,7 @@ class TaskFactoryPipeline:
                     "opportunity_id": opp.opportunity_id,
                     "contract": contract.model_dump(mode="json"),
                     "statement": statement_text,
+                    "existing_test_examples": existing_test_examples,
                     "base_commit": base_commit,
                     "policy_hash": policy_hash,
                     "snapshot_dir": snapshot_dir,
@@ -765,6 +787,7 @@ class TaskFactoryPipeline:
                         current_state,
                         TaskState.QUARANTINED,
                         summary={
+                            "opportunity_id": opp.opportunity_id,
                             "reason": "holdout_failed_quarantined",
                             "gates": [
                                 g01.model_dump(mode="json"),
@@ -880,12 +903,31 @@ class TaskFactoryPipeline:
                     ):
                         target_surv = survivors[0]
                         cand_obj = cand_map.get(target_surv.id)
-                        if cand_obj and cand_obj.repair_test_addition:
+                        # In live mode, dynamically synthesize a new regression test for ANY surviving mutant;
+                        # in recorded mode, trigger when the deterministic fixture carries a repair addition.
+                        can_repair = (self.model_client.mode == "live") or bool(
+                            cand_obj and cand_obj.repair_test_addition
+                        )
+                        if can_repair:
                             current_state = self._transition_db(
                                 task_id, task_version, current_state, TaskState.REPAIRING
                             )
                             repair_round += 1
                             before_code = qa_test_code
+                            witness_payload: dict[str, object] = {
+                                "mutant_id": target_surv.id,
+                                "operator_kind": target_surv.operator_kind,
+                                "operator_name": target_surv.operator_name,
+                                "requirement_id": target_surv.requirement_id,
+                                "path": target_surv.path,
+                                "line_start": target_surv.line_start,
+                                "description": target_surv.description,
+                                "witness": target_surv.witness_summary,
+                            }
+                            if cand_obj and cand_obj.repair_test_addition:
+                                witness_payload["repair_test_addition"] = (
+                                    cand_obj.repair_test_addition
+                                )
                             repaired_qa = self.model_client.generate(
                                 role="qa_author",
                                 schema=TestSuiteOutput,
@@ -896,16 +938,13 @@ class TaskFactoryPipeline:
                                     "test_conventions": repo_graph.conventions.model_dump(
                                         mode="json"
                                     ),
+                                    "existing_test_examples": existing_test_examples,
+                                    "current_qa_test_code": qa_test_code,
+                                    "current_trace_matrix": trace_matrix,
                                     "base_commit": base_commit,
                                     "policy_hash": policy_hash,
                                     "snapshot_dir": snapshot_dir,
-                                    "repair_witness": {
-                                        "mutant_id": target_surv.id,
-                                        "operator_name": target_surv.operator_name,
-                                        "requirement_id": target_surv.requirement_id,
-                                        "witness": target_surv.witness_summary,
-                                        "repair_test_addition": cand_obj.repair_test_addition,
-                                    },
+                                    "repair_witness": witness_payload,
                                 },
                                 budget=budget,
                                 request_id=f"{task_id}:arena_r{repair_round}",
@@ -1331,6 +1370,11 @@ class TaskFactoryPipeline:
         metadata: dict[str, object] | None = None,
     ) -> None:
         with self.db.transaction() as conn:
+            # Keep a single active artifact hash per (task_id, task_version, role); prior Arena rounds stay in CAS + arena_history.
+            conn.execute(
+                "DELETE FROM task_artifacts WHERE task_id = ? AND task_version = ? AND role = ?;",
+                (task_id, task_version, role),
+            )
             conn.execute(
                 """
                 INSERT OR REPLACE INTO task_artifacts (task_id, task_version, role, artifact_hash, metadata_json, created_at)

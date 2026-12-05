@@ -544,7 +544,7 @@ class ApplicationService:
                     ErrorCode.NOT_FOUND, f"Task {task_id} v{version} not found", status_code=404
                 )
             art_rows = conn.execute(
-                "SELECT role, artifact_hash, metadata_json FROM task_artifacts WHERE task_id = ? AND task_version = ?;",
+                "SELECT role, artifact_hash, metadata_json FROM task_artifacts WHERE task_id = ? AND task_version = ? ORDER BY rowid ASC;",
                 (task_id, version),
             ).fetchall()
             finding_rows = conn.execute(
@@ -807,7 +807,7 @@ class ApplicationService:
                     status_code=404,
                 )
             art_rows = conn.execute(
-                "SELECT role, artifact_hash FROM task_artifacts WHERE task_id = ? AND task_version = ?;",
+                "SELECT role, artifact_hash FROM task_artifacts WHERE task_id = ? AND task_version = ? ORDER BY rowid ASC;",
                 (task_id, task_version),
             ).fetchall()
 

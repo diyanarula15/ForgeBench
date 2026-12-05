@@ -178,12 +178,14 @@ export function LiveFactoryScreen({
   runs,
   onSelectRun,
   onInspectTask,
+  onRunFinished,
 }: {
   client: ForgeBenchApiClient;
   runId: string;
   runs: RunSummary[];
   onSelectRun: (id: string) => void;
   onInspectTask: (taskId: string, version: number) => void;
+  onRunFinished?: () => void | Promise<void>;
 }) {
   const activeRunId = runId || runs[0]?.id || '';
   const [run, setRun] = useState<RunSummary | null>(null);
@@ -200,6 +202,7 @@ export function LiveFactoryScreen({
     lastSeqRef.current = 0;
     setEvents([]);
     let active = true;
+    let notifiedTerminal = false;
 
     async function poll() {
       try {
@@ -209,6 +212,13 @@ export function LiveFactoryScreen({
         ]);
         if (!active) return;
         setRun(r);
+        if (
+          !notifiedTerminal &&
+          (r.state === 'COMPLETED' || r.state === 'FAILED' || r.state === 'CANCELLED' || r.state === 'PARTIAL')
+        ) {
+          notifiedTerminal = true;
+          onRunFinished?.();
+        }
         if (ev.items.length > 0) {
           lastSeqRef.current = ev.items[ev.items.length - 1].seq;
           setEvents((prev) => [...prev, ...ev.items]);
@@ -226,7 +236,7 @@ export function LiveFactoryScreen({
       active = false;
       window.clearInterval(timer);
     };
-  }, [client, activeRunId]);
+  }, [client, activeRunId, onRunFinished]);
 
   async function handleCancel() {
     if (!activeRunId) return;

@@ -222,6 +222,7 @@ export function App({ apiClient }: { apiClient?: ForgeBenchApiClient }) {
             runs={runs}
             onSelectRun={(id) => setActiveRunId(id)}
             onInspectTask={inspectTask}
+            onRunFinished={refreshAll}
           />
         ) : null}
 

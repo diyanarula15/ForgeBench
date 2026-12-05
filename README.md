@@ -1,12 +1,12 @@
 # ForgeBench
 
-Version 1.0 · 2026-12-05 · Implemented local control plane, restricted runner, clean-code evaluator, and dashboard.
+Version 1.1 · 2026-12-05 · Implemented local control plane, Docker VM / isolated runner, clean-code evaluator, and verified 11-screen dashboard.
 
 ForgeBench manufactures repository-specific coding challenges, validates their behavioral tests against competing implementations, and evaluates submitted patches for correctness, engineering quality, minimality and reproducibility. It is a task factory first, a benchmark evaluator second. Neither an LLM reviewer nor a line count can certify correctness.
 
 ## Quickstart
 
-Prerequisites: Python 3.11+ (tested on Python 3.12.13), Git, Node.js 20+ (optional for the web dashboard), and optional Docker/Colima VM for `docker_vm_isolated` mode.
+Prerequisites: Python 3.11+ (tested on Python 3.12.13), Git, Node.js 20+ (optional for the web dashboard), and Docker/Colima VM for `docker_vm_isolated` mode.
 
 ```sh
 ./setup.sh
@@ -15,7 +15,7 @@ Prerequisites: Python 3.11+ (tested on Python 3.12.13), Git, Node.js 20+ (option
 
 - API control plane: `http://127.0.0.1:8000/v1/health`
 - Web dashboard: `http://127.0.0.1:5173`
-- Default model mode is `recorded` (deterministic fixture blueprints; zero API keys required). Set `FORGEBENCH_MODEL_MODE=live` and `FORGEBENCH_MODEL_API_KEY` to call an OpenAI-compatible provider. Offline replay never invokes a model.
+- Default model mode is `recorded` (deterministic fixture blueprints; zero API keys required). Set `FORGEBENCH_MODEL_MODE=live`, `FORGEBENCH_MODEL_BASE_URL`, and `FORGEBENCH_MODEL_API_KEY` to call an OpenAI-compatible provider on arbitrary unseen repositories with zero recorded blueprint fallback. Offline replay never invokes a model.
 - Operator endpoints (local filesystem import, reference patches, holdout suites, waivers, operator zip export) require `X-ForgeBench-Operator-Token` matching `FORGEBENCH_OPERATOR_TOKEN`.
 
 ## CLI Workflow
@@ -33,6 +33,22 @@ Prerequisites: Python 3.11+ (tested on Python 3.12.13), Git, Node.js 20+ (option
 .venv/bin/forge experiment run experiments/e2_clean_code.yaml
 ```
 
+## Live LLM Multi-Agent Pilots (Unseen Repos & Model Comparison)
+
+When an OpenAI-compatible API key is exported in `FORGEBENCH_MODEL_API_KEY`, run live unseen-repository generation (Phase 9A) or multi-model comparative patch evaluation (Phase 9D) inside Docker VM isolation:
+
+```sh
+# 9A: Live task generation across unseen repos (ledger_core, cronparse, kvcache)
+.venv/bin/python experiments/run_live_llm_pilot.py \
+  --mode 9a --models gpt-4o --base-url https://api.openai.com/v1 --isolation docker_vm_isolated
+
+# 9D: Comparative evaluation across models on certified tasks under identical constraints
+.venv/bin/python experiments/run_live_llm_pilot.py \
+  --mode 9d --models model-a,model-b,model-c --base-url https://api.openai.com/v1 --isolation docker_vm_isolated
+```
+
+The runner fails closed (exit code 2) if the configured API key environment variable is unset and never synthesizes remote model outputs.
+
 ## Verification Commands
 
 ```sh
@@ -45,9 +61,10 @@ Prerequisites: Python 3.11+ (tested on Python 3.12.13), Git, Node.js 20+ (option
 (cd frontend && npm run lint && npm run typecheck && npm run test && npm run build)
 ```
 
-## Pilot Benchmark Results
+## Benchmark Results and Hardening Audit
 
-Measured E1-E5 outputs, CSV/JSONL exports, verified public bundle sample, CLI demo transcript, and limitations are recorded in [experiments/results/REPORT.md](experiments/results/REPORT.md).
+- Pilot E1-E5 outputs, CSV/JSONL exports, verified public bundle sample, and CLI transcript: [experiments/results/REPORT.md](experiments/results/REPORT.md).
+- Real-world validation and hardening audit (Phase 9A-9H: 3 unseen repositories + live HTTP/dynamic Arena, 8/8 real Docker VM sandbox isolation tests, 64-patch blind clean-code holdout, independent two-arm fairness audit, real headless Chromium browser E2E across all 11 screens, and 10-point architecture audit): [experiments/results/PHASE9_AUDIT_REPORT.md](experiments/results/PHASE9_AUDIT_REPORT.md).
 
 ## Specification Document Set
 
@@ -69,5 +86,5 @@ Measured E1-E5 outputs, CSV/JSONL exports, verified public bundle sample, CLI de
 ## Architecture and Isolation Notes
 
 - **Control plane & CLI:** Python/FastAPI modular monolith (`forgebench/`), SQLite WAL with foreign keys, persistent job queue/event stream, and SHA-256 content-addressed artifacts. CLI and HTTP API share `ApplicationService`.
-- **Execution boundary:** `runner/` supports `trusted_local_subprocess` (explicitly labeled `lower_assurance_trusted_local`), `process_isolated_oracle` (`higher_assurance_external_oracle`, keeping hidden oracles outside candidate workspaces), and `docker_vm_isolated` (`docker_vm_sandboxed` using `runner/Dockerfile`, `--network=none`, `--read-only`, `--cap-drop=ALL`, and unprivileged UID 65534).
+- **Execution boundary:** `runner/` supports `trusted_local_subprocess` (`lower_assurance_trusted_local`), `process_isolated_oracle` (`higher_assurance_external_oracle`, keeping hidden oracles outside candidate workspaces), and `docker_vm_isolated` (`docker_vm_sandboxed` using `runner/Dockerfile` -> `forgebench-runner:py312`, `--network=none`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, unprivileged UID 65534, PID/memory/log caps, and forced container cleanup on timeout).
 - **Policy & calibration limits:** Numeric ratios (`1.5x` advisory, `2.0x` review), weights, and mutation targets are frozen per task as initial engineering defaults, not universal scientific cutoffs. Certification means collected checks passed a versioned policy, not formal proof of defect absence.

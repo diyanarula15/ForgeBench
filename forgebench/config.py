@@ -32,7 +32,7 @@ class Settings(BaseModel):
     policies_dir: Path
     fixtures_dir: Path
     runner_mode: IsolationMode = IsolationMode.TRUSTED_LOCAL_SUBPROCESS
-    docker_image: str = "python:3.12-slim"
+    docker_image: str = "forgebench-runner:py312"
     model_mode: Literal["recorded", "live"] = "recorded"
     model_provider: str = "recorded"
     model_name: str = "recorded-deterministic-v1"
@@ -138,7 +138,7 @@ def load_settings(
             policies_dir=resolved_policies_dir,
             fixtures_dir=root / "fixtures",
             runner_mode=IsolationMode(raw_runner_mode),
-            docker_image=os.environ.get("FORGEBENCH_DOCKER_IMAGE", "python:3.12-slim"),
+            docker_image=os.environ.get("FORGEBENCH_DOCKER_IMAGE", "forgebench-runner:py312"),
             model_mode="live" if raw_model_mode == "live" else "recorded",
             model_provider=os.environ.get("FORGEBENCH_MODEL_PROVIDER", "recorded"),
             model_name=os.environ.get("FORGEBENCH_MODEL_NAME", "recorded-deterministic-v1"),

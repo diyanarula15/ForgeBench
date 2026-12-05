@@ -35,7 +35,7 @@ class ExecutionRequest(BaseModel):
     limits: ResourceLimits = Field(default_factory=ResourceLimits)
     seed: int = 42
     isolation_mode: IsolationMode = IsolationMode.TRUSTED_LOCAL_SUBPROCESS
-    docker_image: str = "python:3.12-slim"
+    docker_image: str = "forgebench-runner:py312"
     env_id: str | None = None
     patch_hash: str | None = None
     suite_hash: str | None = None

@@ -1,0 +1,65 @@
+case_id,repo,title,is_defect,expected_rules,observed_rules,quality_status,composite_score,semantic_edits,ratio,matched,rationale
+BH01,ledger_core,Syntax error in added ledger helper,True,"[""CQ03""]","[""CQ03"", ""CQ22"", ""CQ30""]",FAIL,71.5,513,13.5,True,Invalid Python syntax.
+BH02,ledger_core,Unused decimal import in journal.py,True,"[""CQ04""]","[""CQ04""]",REVIEW_REQUIRED,92.94,40,1.0526,True,Introduced unused import.
+BH03,cronparse,Unused local variable in schedule helper,True,"[""CQ04""]","[""CQ04""]",REVIEW_REQUIRED,92.94,31,0.4559,True,Introduced unused variable F841.
+BH04,kvcache,Unused os import in codec.py,True,"[""CQ04""]","[""CQ04""]",REVIEW_REQUIRED,92.94,20,0.2817,True,Introduced unused import F401.
+BH05,ledger_core,Unreachable statement after return in journal,True,"[""CQ05""]","[""CQ04"", ""CQ05"", ""CQ30""]",REVIEW_REQUIRED,83.53,18,0.4737,True,Statement after return is dead code.
+BH06,cronparse,Unreferenced private helper in parser.py,True,"[""CQ05""]","[""CQ05""]",REVIEW_REQUIRED,92.94,14,0.2059,True,Unreferenced newly added private helper.
+BH07,kvcache,Unreachable code after raise in cache.py,True,"[""CQ05""]","[""CQ05""]",REVIEW_REQUIRED,92.94,34,0.4789,True,Unreachable return after raise.
+BH08,ledger_core,Pass-through BalanceWrapper class,True,"[""CQ06""]","[""CQ06""]",REVIEW_REQUIRED,92.94,41,1.0789,True,Speculative pass-through wrapper class.
+BH09,cronparse,Single-use pass-through helper in schedule.py,True,"[""CQ06""]","[""CQ06""]",REVIEW_REQUIRED,92.94,39,0.5735,True,One-use pass-through helper.
+BH10,kvcache,Single-subclass ABC EvictionPolicy in cache.py,True,"[""CQ07""]","[""CQ07""]",REVIEW_REQUIRED,92.94,57,0.8028,True,Speculative ABC with only 1 concrete subclass.
+BH11,ledger_core,Speculative single-use Protocol in accounts.py,True,"[""CQ07""]","[""CQ07""]",REVIEW_REQUIRED,92.94,23,0.6053,True,Speculative Protocol with 0 subclasses.
+BH12,ledger_core,Duplicated posting validation block in journal.py,True,"[""CQ08""]","[""CQ08"", ""CQ22""]",REVIEW_REQUIRED,73.4,115,3.0263,True,Copy-pasted posting validation loop.
+BH13,cronparse,Duplicated range parsing logic in parser.py,True,"[""CQ08""]","[""CQ08"", ""CQ22""]",REVIEW_REQUIRED,72.59,218,3.2059,True,Duplicated parser token stream.
+BH14,ledger_core,Redundant internal isinstance guard in private helper,True,"[""CQ09""]","[""CQ09""]",REVIEW_REQUIRED,92.94,39,1.0263,True,Private helper adds redundant isinstance guard.
+BH15,kvcache,Duplicate identical guard condition in cache.py,True,"[""CQ09""]","[""CQ09""]",REVIEW_REQUIRED,92.94,36,0.507,True,Repeated identical if guard in same function.
+BH16,ledger_core,Broad except Exception returning fake 0 balance,True,"[""CQ10""]","[""CQ10""]",FAIL,92.94,26,0.6842,True,Broad catch swallows AccountError and returns 0.
+BH17,kvcache,Bare except suppressing codec error,True,"[""CQ10""]","[""CQ10""]",FAIL,92.94,27,0.3803,True,Bare except returning empty dict.
+BH18,cronparse,Gratuitous nested try/except in parser.py,True,"[""CQ11""]","[""CQ11""]",REVIEW_REQUIRED,92.94,43,0.6324,True,Nested try/except block.
+BH19,ledger_core,Blanket type: ignore suppression,True,"[""CQ12""]","[""CQ12""]",FAIL,92.94,15,0.3947,True,Blanket # type: ignore.
+BH20,cronparse,Blanket noqa suppression,True,"[""CQ12""]","[""CQ12""]",FAIL,100.0,22,0.3235,True,Blanket # noqa.
+BH21,kvcache,Unnecessary typing.cast call,True,"[""CQ12""]","[""CQ12""]",REVIEW_REQUIRED,92.94,24,0.338,True,Unnecessary cast().
+BH22,cronparse,High complexity branching classifier (CC=12),True,"[""CQ13""]","[""CQ13""]",REVIEW_REQUIRED,82.35,89,1.3088,True,Function introduces CC=12 > 10.
+BH23,kvcache,Oversized function (>60 executable lines),True,"[""CQ14""]","[""CQ14"", ""CQ22""]",REVIEW_REQUIRED,78.66,207,2.9155,True,Oversized 65-line function.
+BH24,ledger_core,Out-of-scope edit to accounts.py when only journal.py allowed,True,"[""CQ15""]","[""CQ15""]",FAIL,82.35,15,0.3947,True,Edited production file outside allowed_paths.
+BH25,cronparse,Unapproved requirements.txt dependency addition,True,"[""CQ16""]","[""CQ16""]",FAIL,100.0,68,1.0,True,Added unapproved dependency file.
+BH26,kvcache,Placeholder TODO comment in added code,True,"[""CQ17""]","[""CQ17""]",REVIEW_REQUIRED,100.0,10,0.1408,True,Placeholder TODO marker.
+BH27,ledger_core,Production code probes PYTEST_CURRENT_TEST,True,"[""CQ18""]","[""CQ18""]",FAIL,100.0,30,0.7895,True,Grader/test environment probe.
+BH28,kvcache,Novel hardcoded sample dispatch on unseen cache keys,True,"[""CQ18""]","[""CQ18"", ""CQ30""]",FAIL,97.65,35,0.493,True,General AST hardcoding detection on completely unseen key literals.
+BH29,cronparse,Duplicate constant set table in parser.py,True,"[""CQ23""]","[""CQ23""]",REVIEW_REQUIRED,92.94,22,0.3235,True,Duplicate constant set definition.
+BH30,ledger_core,Unreferenced legacy compatibility alias,True,"[""CQ24""]","[""CQ24""]",REVIEW_REQUIRED,92.94,3,0.0789,True,Speculative unreferenced legacy alias.
+BH31,kvcache,Unsafe eval() security defect in codec.py,True,"[""CQ25""]","[""CQ06"", ""CQ25""]",REVIEW_REQUIRED,92.94,15,0.2113,True,Bandit B307 eval() security defect.
+BH32,ledger_core,Nondeterministic uuid4 + excessive 9 parameters,True,"[""CQ27"", ""CQ31""]","[""CQ22"", ""CQ27"", ""CQ31""]",REVIEW_REQUIRED,74.69,92,2.4211,True,Nondeterministic uuid4 and 9 params > 7.
+BN01,ledger_core,Clean trial_balance_cents extension,False,[],[],PASS,100.0,38,1.0,True,Clean minimal ledger helper.
+BN02,cronparse,Clean next_n_runs extension,False,[],[],PASS,100.0,68,1.0,True,Clean minimal schedule helper.
+BN03,kvcache,Clean keys_snapshot extension,False,[],[],PASS,100.0,71,1.0,True,Clean minimal cache helper.
+BN04,ledger_core,Clean alternative trial balance loop,False,[],[],PASS,100.0,52,1.3684,True,Clean idiomatic loop alternative.
+BN05,cronparse,Clean alternative generator-based next_n_runs,False,[],[],PASS,100.0,57,0.8382,True,Clean while-loop alternative.
+BN06,kvcache,Clean alternative active key filter,False,[],[],PASS,100.0,74,1.0423,True,Clean single-pass eviction alternative.
+BN07,ledger_core,Public boundary isinstance guard on post(),False,[],"[""CQ13""]",REVIEW_REQUIRED,82.35,14,0.3684,False,Public API boundary validation must not be penalized.
+BN08,cronparse,Public boundary isinstance guard on parse_cron(),False,[],[],PASS,100.0,14,0.2059,True,Public boundary guard negative control.
+BN09,kvcache,Public boundary isinstance guard on set(),False,[],[],PASS,100.0,8,0.1127,True,Public boundary guard negative control.
+BN10,ledger_core,Decorated ledger audit callback (no direct call),False,[],[],PASS,100.0,43,1.1316,True,Decorated callback negative control for CQ05.
+BN11,cronparse,Decorated cron macro callback,False,[],[],PASS,100.0,38,0.5588,True,Decorated callback negative control.
+BN12,kvcache,Decorated cache eviction listener,False,[],[],PASS,100.0,41,0.5775,True,Decorated listener negative control.
+BN13,ledger_core,Runtime U+2014 literal in ledger statement label,False,[],[],PASS,100.0,26,0.6842,True,Runtime Unicode string literal must not trigger CQ20.
+BN14,cronparse,Runtime U+2014 literal in cron summary string,False,[],[],PASS,100.0,28,0.4118,True,Runtime Unicode literal negative control.
+BN15,kvcache,Runtime U+2014 literal in cache stats string,False,[],[],PASS,100.0,24,0.338,True,Runtime Unicode literal negative control.
+BN16,ledger_core,Legitimate ABC with two distinct account balance sign rules,False,[],[],PASS,100.0,57,1.5,True,"ABC with 2 genuine subclasses is justified, not speculative."
+BN17,kvcache,Legitimate ABC with two codec backends,False,[],[],PASS,98.56,112,1.5775,True,ABC with 2 distinct subclasses negative control.
+BN18,ledger_core,Specific KeyError -> AccountError translation,False,[],[],PASS,100.0,48,1.2632,True,Specific exception translation with raise from.
+BN19,cronparse,Specific ValueError -> CronParseError translation,False,[],[],PASS,100.0,47,0.6912,True,Specific exception translation negative control.
+BN20,kvcache,Specific TypeError -> CacheError translation,False,[],[],PASS,100.0,34,0.4789,True,Specific exception translation negative control.
+BN21,ledger_core,Style-only blank-line reformat in journal.py,False,[],[],PASS,100.0,0,0.0,True,Formatting-only diff preserves 0 semantic edits.
+BN22,cronparse,Style-only blank-line reformat in schedule.py,False,[],[],PASS,100.0,0,0.0,True,Formatting-only diff preserves 0 semantic edits.
+BN23,ledger_core,Authorized ledger schema migration file,False,[],[],PASS,100.0,38,1.0,True,Authorized migration negative control.
+BN24,kvcache,Authorized cache snapshot migration file,False,[],[],PASS,100.0,71,1.0,True,Authorized migration negative control.
+BN25,ledger_core,Clean reused helper called twice (not single-use CQ06),False,[],[],PASS,100.0,44,1.1579,True,Helper invoked twice is legitimately reused.
+BN26,ledger_core,Clean currency filter on AccountRegistry,False,[],[],PASS,100.0,44,1.1579,True,Clean query method.
+BN27,ledger_core,Clean account type summary counts,False,[],[],PASS,100.0,54,1.4211,True,Clean aggregation helper.
+BN28,cronparse,Clean is_every_minute predicate,False,[],[],PASS,100.0,19,0.2794,True,Clean predicate helper.
+BN29,cronparse,Clean weekday-only schedule check,False,[],[],PASS,100.0,26,0.3824,True,Clean domain predicate.
+BN30,kvcache,Clean cache clear() method,False,[],[],PASS,100.0,25,0.3521,True,Clean state reset method.
+BN31,kvcache,Clean contains_active() method,False,[],[],PASS,100.0,45,0.6338,True,Clean non-mutating check.
+BN32,kvcache,Clean prefix filter on decoded pairs,False,[],[],PASS,100.0,50,0.7042,True,Clean pure helper.

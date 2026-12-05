@@ -34,6 +34,7 @@ from forgebench.quality.diff import (
 )
 from forgebench.quality.prose import scan_prose_for_file
 from forgebench.quality.rules import (
+    check_duplicate_state_and_compat_shims,
     check_hardcoding_and_tampering,
     check_magic_numbers_and_params,
     check_redundant_guards,
@@ -93,6 +94,7 @@ class QualityEvaluator:
         eligible_mutation_kill_ratio: float | None = None,
         mutated_base_patch: str | None = None,
         waived_fingerprints: set[str] | None = None,
+        visible_test_code: str | None = None,
     ) -> QualityReport:
         tool_versions, unavailable_tools = probe_tool_versions()
         file_patches = parse_unified_diff(
@@ -259,8 +261,23 @@ class QualityEvaluator:
             )
             findings.extend(scope_findings)
 
+            # 8b. Duplicate state/config & speculative compat shims (CQ23, CQ24)
+            findings.extend(
+                check_duplicate_state_and_compat_shims(
+                    base_sources, patched_sources, added_lines_by_file
+                )
+            )
+
             # 9. Integrity/hardcoding & Security delta (CQ18, CQ25)
-            findings.extend(check_hardcoding_and_tampering(patched_sources, added_lines_by_file))
+            findings.extend(
+                check_hardcoding_and_tampering(
+                    patched_sources,
+                    added_lines_by_file,
+                    base_sources=base_sources,
+                    contract=contract,
+                    visible_test_code=visible_test_code,
+                )
+            )
             findings.extend(
                 scan_security_delta(
                     patched_dir, touched_files, patched_sources, added_lines_by_file
