@@ -31,12 +31,14 @@ jobs:
         run: forge quality check --profile first-party
       - name: Build isolated Docker runner image
         run: docker build -t forgebench-runner:py312 runner/
-      - name: Pytest suites
-        run: |
-          pytest -q tests/unit
-          pytest -q tests/integration
-          pytest -q tests/security
-          pytest -q tests/e2e
+      - name: Pytest unit suite
+        run: pytest -q tests/unit
+      - name: Pytest integration suite
+        run: pytest -q tests/integration
+      - name: Pytest security suite
+        run: pytest -q tests/security
+      - name: Pytest e2e suite
+        run: pytest -q tests/e2e
 
   frontend-checks:
     runs-on: ubuntu-latest

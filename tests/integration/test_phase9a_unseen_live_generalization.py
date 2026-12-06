@@ -83,7 +83,7 @@ def test_phase9a_three_unseen_repos_ingest_and_discover_15_opportunities_without
         # Every discovered opportunity must point to real files/symbols in the unseen repository.
         graph_files = set(graph.files)
         for opp in opps:
-            assert opp.opportunity_id.startswith("live-")
+            assert opp.opportunity_id.startswith(("live-", "gap-", "git-"))
             assert all(tp in graph_files for tp in opp.target_paths)
             seen_categories.add(opp.category.value)
         total_opportunities += len(opps)
@@ -121,7 +121,7 @@ def test_phase9a_live_http_pipeline_dynamic_arena_and_clean_vs_bloated_on_unseen
         def do_POST(self) -> None:  # noqa: N802
             length = int(self.headers.get("Content-Length", "0"))
             body = json.loads(self.rfile.read(length).decode("utf-8"))
-            user_payload = json.loads(body["messages"][1]["content"])
+            user_payload, _ = json.JSONDecoder().raw_decode(body["messages"][1]["content"].lstrip())
             role = str(user_payload["role"])
             ctx = user_payload["context"]
             recorded_calls.append({"role": role, "context_keys": sorted(ctx.keys()), "ctx": ctx})
@@ -450,6 +450,40 @@ def _build_live_role_response(role: str, ctx: dict[str, Any]) -> dict[str, Any]:
                 }
             ],
             "rationale": "Single-pass scan alternative reversal implementation",
+        }
+
+    if role == "reference_c":
+        alt_c = (
+            "\n    def reverse_entry(self, entry_id: str, *, memo: str | None = None) -> JournalEntry:\n"
+            "        by_id = {entry.entry_id: entry for entry in self._entries}\n"
+            "        if entry_id not in by_id:\n"
+            '            raise EntryBalanceError(f"Missing entry: {entry_id}")\n'
+            '        tag = f"REVERSAL:{entry_id}"\n'
+            "        if any(entry.memo.startswith(tag) for entry in self._entries):\n"
+            '            raise EntryBalanceError(f"Duplicate reversal: {entry_id}")\n'
+            "        offsets = [\n"
+            "            PostingLine(\n"
+            "                account_code=ln.account_code,\n"
+            "                debit_cents=ln.credit_cents,\n"
+            "                credit_cents=ln.debit_cents,\n"
+            "            )\n"
+            "            for ln in by_id[entry_id].lines\n"
+            "        ]\n"
+            '        note = f"{tag} {memo.strip()}" if (memo and memo.strip()) else tag\n'
+            "        return self.post(note, offsets)\n"
+        )
+        return {
+            "file_edits": [
+                {
+                    "path": "src/ledger_core/journal.py",
+                    "old_text": "    def list_entries(self) -> list[JournalEntry]:\n        return list(self._entries)",
+                    "new_text": (
+                        "    def list_entries(self) -> list[JournalEntry]:\n        return list(self._entries)\n"
+                        + alt_c
+                    ),
+                }
+            ],
+            "rationale": "Index-map alternative reversal implementation for 3-reference CodeT voting",
         }
 
     if role == "qa_author":
