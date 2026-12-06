@@ -1,0 +1,85 @@
+diff --git a/src/click/core.py b/src/click/core.py
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -1722,6 +1722,7 @@
+     # Literal[type] isn't valid, so use Type[type]
+ 
+     commands: cabc.MutableMapping[str, Command]
++    aliases: dict[str, str]
+     invoke_without_command: bool
+     subcommand_metavar: str
+     chain: bool
+@@ -1749,6 +1750,7 @@
+ 
+         #: The registered subcommands by their exported names.
+         self.commands = commands
++        self.aliases = {}
+ 
+         if no_args_is_help is None:
+             no_args_is_help = not invoke_without_command
+@@ -1793,14 +1795,20 @@
+                 continue
+ 
+             sub_ctx = ctx._make_sub_context(command)
++            aliases = [a for a, target in self.aliases.items() if target == name]
+ 
+             with sub_ctx.scope(cleanup=False):
+-                commands[name] = command.to_info_dict(sub_ctx)
++                cmd_info = command.to_info_dict(sub_ctx)
++                if aliases:
++                    cmd_info["aliases"] = aliases
++                commands[name] = cmd_info
+ 
+         info_dict.update(commands=commands, chain=self.chain)
+         return info_dict
+ 
+-    def add_command(self, cmd: Command, name: str | None = None) -> None:
++    def add_command(
++        self, cmd: Command, name: str | None = None, aliases: cabc.Sequence[str] | None = None
++    ) -> None:
+         """Registers another :class:`Command` with this group.  If the name
+         is not provided, the name of the command is used.
+         """
+@@ -1809,6 +1817,12 @@
+             raise TypeError("Command has no name.")
+         _check_nested_chain(self, name, cmd, register=True)
+         self.commands[name] = cmd
++
++        if aliases:
++            for alias in aliases:
++                if alias == name or alias in self.commands or alias in self.aliases:
++                    raise ValueError(f"Alias {alias!r} conflicts with existing command.")
++                self.aliases[alias] = name
+ 
+     @t.overload
+     def command(self, __func: t.Callable[..., t.Any]) -> Command: ...
+@@ -1960,7 +1974,13 @@
+         """Given a context and a command name, this returns a :class:`Command`
+         object if it exists or returns ``None``.
+         """
+-        return self.commands.get(cmd_name)
++        if cmd_name in self.commands:
++            return self.commands[cmd_name]
++
++        if cmd_name in self.aliases:
++            return self.commands[self.aliases[cmd_name]]
++
++        return None
+ 
+     def list_commands(self, ctx: Context) -> list[str]:
+         """Returns a list of subcommand names in the order they should appear."""
+@@ -2108,8 +2128,12 @@
+         if cmd is None and not ctx.resilient_parsing:
+             if _split_opt(cmd_name)[0]:
+                 self.parse_args(ctx, args)
+-            raise NoSuchCommand(cmd_name, possibilities=self.commands, ctx=ctx)
+-        return cmd_name if cmd else None, cmd, args[1:]
++            raise NoSuchCommand(cmd_name, possibilities=list(self.commands) + list(self.aliases), ctx=ctx)
++
++        if cmd_name in self.aliases:
++            cmd_name = self.aliases[cmd_name]
++
++        return cmd_name, cmd, args[1:]
+ 
+     def shell_complete(self, ctx: Context, incomplete: str) -> list[CompletionItem]:
+         """Return a list of completions for the incomplete value. Looks

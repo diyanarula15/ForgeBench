@@ -1,0 +1,25 @@
+schema_version = "1.4"
+
+[metadata]
+task_id = "click-parser-stop-on-first-argument"
+title = "Add stop_on_first_argument support to _OptionParser"
+repository = "https://github.com/pallets/click"
+base_commit = "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1"
+license = "BSD-3-Clause"
+author_name = "PunjabiAgye oye"
+category = "api_evolution"
+difficulty = "medium"
+generated_by = "ForgeBench Harbor Factory"
+package_version = "2"
+supersedes_version = "1"
+supersedes_tree_sha256 = "33378a072fa54e1a39c10c45fdf446f126b39caae597f97e821d22066c29d4be"
+revision_reason = "Flattened _process_args_for_options control flow with early continue/return to resolve CQ13 nesting (5->3) without behavior change"
+
+[verifier]
+timeout_sec = 600.0
+
+[agent]
+timeout_sec = 600.0
+
+[environment]
+build_timeout_sec = 600.0

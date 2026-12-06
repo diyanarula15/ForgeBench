@@ -1,0 +1,19 @@
+task_id,target_file,title,status,fail_to_pass_count,nop_reward,oracle_reward,harbor_validated,mutation_killed,mutation_eligible,mutation_kill_rate,quality_status,quality_score,semantic_edits
+click-add-pass-meta-key-default,src/click/decorators.py,Add default value support to pass_meta_key decorator,REJECTED,0,,,,,,,,,
+click-utils-atomic-write-context,src/click/utils.py,Add atomic write support to _LazyFile context manager,REJECTED,0,,,,,,,,,
+click-parser-stop-at-option-feature,src/click/parser.py,Implement stop_at_option parsing mode,REJECTED,0,,,,,,,,,
+click-shell-completion-metadata-filtering,src/click/shell_completion.py,Add Metadata-Based Filtering to Shell Completion,EXPORTED,4,0.0,1.0,True,3,4,0.75,PASS,100.0,65
+click-exception-exit-code-override,src/click/exceptions.py,Add Custom Exit Code Support to ClickException,EXPORTED,5,0.0,1.0,True,1,1,1.0,PASS,100.0,49
+click-helpformatter-custom-indentation-char,src/click/formatting.py,Add Custom Indentation Character Support to HelpFormatter,REJECTED,0,,,,,,,,,
+click-termui-prompt-timeout,src/click/termui.py,Add Timeout Support to Prompt,REJECTED,0,,,,,,,,,
+click-bool-custom-states,src/click/types.py,Add User-Configurable Boolean States to BoolParamType,REJECTED,0,,,,,,,,,
+click-group-command-aliasing,src/click/core.py,Add Command Aliasing Support to Group,REJECTED,0,,,,,,,,,
+click-decorator-alias-support,src/click/decorators.py,Add Alias Support to Command and Group Decorators,REJECTED,0,,,,,,,,,
+click-utils-lazyfile-context-manager-support,src/click/utils.py,Enhance _LazyFile to Support Context Manager Persistence,REJECTED,0,,,,,,,,,
+click-parser-stop-on-first-argument,src/click/parser.py,Add stop_on_first_argument support to _OptionParser,EXPORTED,5,0.0,1.0,True,1,1,1.0,REVIEW_REQUIRED,87.5,43
+click-formatting-dl-custom-indent,src/click/formatting.py,Add Custom Indentation Support to HelpFormatter.write_dl,REJECTED,7,,,,,,,,,
+click-termui-prompt-validator-callback,src/click/termui.py,Add Validator Callback Support to prompt(),REJECTED,0,,,,,,,,,
+click-bool-custom-states,src/click/types.py,Add User-Configurable Boolean States to BoolParamType,REJECTED,0,,,,,,,,,
+click-group-command-alias-support,src/click/core.py,Add Alias Support to Group Subcommands,EXPORTED,6,0.0,1.0,True,10,12,0.8333,PASS,100.0,175
+click-decorator-alias-support,src/click/decorators.py,Add Alias Support to Command and Group Decorators,REJECTED,0,,,,,,,,,
+click-utils-lazy-file-context-manager-support,src/click/utils.py,Add Context Manager Support for LazyFile Initialization,EXPORTED,6,0.0,1.0,True,1,2,0.5,PASS,100.0,24

@@ -1,0 +1,7 @@
+[
+  "tests/test_feature.py::test_click_exception_exit_code_override",
+  "tests/test_feature.py::test_usage_error_exit_code_override",
+  "tests/test_feature.py::test_file_error_exit_code_override",
+  "tests/test_feature.py::test_exit_code_zero_override",
+  "tests/test_feature.py::test_instance_attribute_storage"
+]

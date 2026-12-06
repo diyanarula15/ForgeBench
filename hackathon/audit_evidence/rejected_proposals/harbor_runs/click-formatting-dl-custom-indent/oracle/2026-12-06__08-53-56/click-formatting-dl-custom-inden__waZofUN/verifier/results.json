@@ -1,0 +1,21 @@
+{
+  "reward": 1.0,
+  "regression_exit_code": 0,
+  "regression_passed_count": 1072,
+  "regression_failed_count": 0,
+  "regression_failed_ids": [],
+  "feature_exit_code": 0,
+  "feature_passed_count": 7,
+  "feature_total_count": 7,
+  "feature_status": {
+    "tests/test_feature.py::test_write_dl_indent_first_default_behavior": "passed",
+    "tests/test_feature.py::test_write_dl_indent_first_false_no_prefix": "passed",
+    "tests/test_feature.py::test_write_dl_second_column_alignment_with_indent": "passed",
+    "tests/test_feature.py::test_write_dl_indent_first_false_second_column_alignment": "passed",
+    "tests/test_feature.py::test_write_dl_text_width_subtraction": "passed",
+    "tests/test_feature.py::test_write_dl_invalid_rows_raises_typeerror": "passed",
+    "tests/test_feature.py::test_write_dl_long_term_forces_newline": "passed"
+  },
+  "regression_log_tail": "........................................................................ [  6%]\n........................................................................ [ 13%]\n........................................................................ [ 20%]\n........................................................................ [ 26%]\n........................................................................ [ 33%]\n........................................................................ [ 40%]\n........................................................................ [ 47%]\n........................................................................ [ 53%]\n........................................................................ [ 60%]\n........................................................................ [ 67%]\n........................................................................ [ 73%]\n........................................................................ [ 80%]\n........................................................................ [ 87%]\n........................................................................ [ 94%]\n................................................................         [100%]\n1072 passed in 6.67s\n\n",
+  "feature_log_tail": ".......                                                                  [100%]\n7 passed in 0.09s\n\n"
+}

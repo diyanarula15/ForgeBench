@@ -37,6 +37,7 @@ class CreateRunBody(BaseModel):
     max_tokens: int = Field(default=250_000, ge=500)
     max_cost_usd: float = Field(default=10.0, ge=0.0)
     replay_runs: int | None = Field(default=None, ge=1, le=20)
+    concurrency: int = Field(default=1, ge=1, le=8)
     run_async: bool = False
 
 
@@ -205,6 +206,7 @@ def create_app(
             max_tokens=body.max_tokens,
             max_cost_usd=body.max_cost_usd,
             replay_runs=body.replay_runs,
+            concurrency=body.concurrency,
         )
         res = svc.create_factory_run(cfg, run_async=body.run_async)
         if idempotency_key:
@@ -392,6 +394,13 @@ def create_app(
     @app.get("/v1/experiments/{experiment_id}")
     def get_experiment(experiment_id: str) -> dict[str, object]:
         return svc.get_experiment(experiment_id)
+
+    @app.get("/v1/harbor/suite")
+    def get_harbor_suite(
+        x_forgebench_operator_token: str | None = Header(default=None),
+    ) -> dict[str, object]:
+        scope = resolve_scope(x_forgebench_operator_token)
+        return svc.get_harbor_suite(scope=scope)
 
     @app.get("/v1/artifacts/{sha256}")
     def get_artifact(

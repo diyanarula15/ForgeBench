@@ -1,0 +1,13 @@
+{
+    "job_name": "2026-12-06__08-53-56",
+    "jobs_dir": "/Users/apple/Desktop/ForgeBench/hackathon/harbor_runs/click-formatting-dl-custom-indent/oracle",
+    "environment": {
+        "type": "docker",
+        "delete": false
+    },
+    "tasks": [
+        {
+            "path": "/Users/apple/Desktop/ForgeBench/hackathon/tasks/click-formatting-dl-custom-indent"
+        }
+    ]
+}

@@ -1,0 +1,21 @@
+{
+  "reward": 0.7143,
+  "regression_exit_code": 0,
+  "regression_passed_count": 1072,
+  "regression_failed_count": 0,
+  "regression_failed_ids": [],
+  "feature_exit_code": 1,
+  "feature_passed_count": 5,
+  "feature_total_count": 7,
+  "feature_status": {
+    "tests/test_feature.py::test_write_dl_indent_first_default_behavior": "passed",
+    "tests/test_feature.py::test_write_dl_indent_first_false_no_prefix": "failed",
+    "tests/test_feature.py::test_write_dl_second_column_alignment_with_indent": "passed",
+    "tests/test_feature.py::test_write_dl_indent_first_false_second_column_alignment": "failed",
+    "tests/test_feature.py::test_write_dl_text_width_subtraction": "passed",
+    "tests/test_feature.py::test_write_dl_invalid_rows_raises_typeerror": "passed",
+    "tests/test_feature.py::test_write_dl_long_term_forces_newline": "passed"
+  },
+  "regression_log_tail": "........................................................................ [  6%]\n........................................................................ [ 13%]\n........................................................................ [ 20%]\n........................................................................ [ 26%]\n........................................................................ [ 33%]\n........................................................................ [ 40%]\n........................................................................ [ 47%]\n........................................................................ [ 53%]\n........................................................................ [ 60%]\n........................................................................ [ 67%]\n........................................................................ [ 73%]\n........................................................................ [ 80%]\n........................................................................ [ 87%]\n........................................................................ [ 94%]\n................................................................         [100%]\n1072 passed in 9.52s\n\n",
+  "feature_log_tail": ".F.F...                                                                  [100%]\n=================================== FAILURES ===================================\n__________________ test_write_dl_indent_first_false_no_prefix __________________\n\n    def test_write_dl_indent_first_false_no_prefix():\n        f = HelpFormatter(width=40)\n        f.indent()\n>       f.write_dl([(\"term\", \"definition\")], indent_first=False)\nE       TypeError: HelpFormatter.write_dl() got an unexpected keyword argument 'indent_first'\n\n/tmp/forgebench_verifier_tests/test_feature.py:14: TypeError\n___________ test_write_dl_indent_first_false_second_column_alignment ___________\n\n    def test_write_dl_indent_first_false_second_column_alignment():\n        f = HelpFormatter(width=40)\n        f.indent()\n>       f.write_dl([(\"t\", \"long definition that will wrap around the column limit\")], indent_first=False)\nE       TypeError: HelpFormatter.write_dl() got an unexpected keyword argument 'indent_first'\n\n/tmp/forgebench_verifier_tests/test_feature.py:31: TypeError\n=========================== short test summary info ============================\nFAILED ../tmp/forgebench_verifier_tests/test_feature.py::test_write_dl_indent_first_false_no_prefix\nFAILED ../tmp/forgebench_verifier_tests/test_feature.py::test_write_dl_indent_first_false_second_column_alignment\n2 failed, 5 passed in 0.09s\n\n"
+}

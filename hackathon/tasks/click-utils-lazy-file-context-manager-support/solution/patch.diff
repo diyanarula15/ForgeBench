@@ -1,0 +1,32 @@
+diff --git a/src/click/utils.py b/src/click/utils.py
+--- a/src/click/utils.py
++++ b/src/click/utils.py
+@@ -124,14 +124,18 @@
+         encoding: str | None = None,
+         errors: str | None = "strict",
+         atomic: bool = False,
++        ensure_open: bool = False,
+     ) -> None:
+         self.name = os.fspath(filename)
+         self.mode = mode
+         self.encoding = encoding
+         self.errors = errors
+         self.atomic = atomic
+-
+-        if self.name == "-":
++        self._f = None
++
++        if ensure_open:
++            self.open()
++        elif self.name == "-":
+             self._f, self.should_close = open_stream(filename, mode, encoding, errors)
+         else:
+             if "r" in mode:
+@@ -139,7 +143,6 @@
+                 # reading so that we can catch at least some errors in
+                 # some cases early.
+                 open(filename, mode).close()
+-            self._f = None
+             self.should_close = True
+ 
+     def __getattr__(self, name: str) -> t.Any:

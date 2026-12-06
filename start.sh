@@ -12,7 +12,9 @@ fi
 # Generate an ephemeral local operator token if none is configured in the environment.
 if [ -z "${FORGEBENCH_OPERATOR_TOKEN:-}" ]; then
   export FORGEBENCH_OPERATOR_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
-  echo "Generated ephemeral local FORGEBENCH_OPERATOR_TOKEN (not persisted to disk)."
+  echo "Generated ephemeral local FORGEBENCH_OPERATOR_TOKEN (not persisted to disk):"
+  echo "  FORGEBENCH_OPERATOR_TOKEN=${FORGEBENCH_OPERATOR_TOKEN}"
+  echo "Paste this token into the Control Plane header to unlock Operator views (references, Arena, holdout)."
 fi
 
 export FORGEBENCH_API_HOST="${FORGEBENCH_API_HOST:-127.0.0.1}"

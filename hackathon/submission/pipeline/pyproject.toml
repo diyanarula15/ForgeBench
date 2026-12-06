@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=75.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "forgebench"
+version = "0.1.0"
+description = "Repository-specific coding task factory, validator, and clean-code benchmark evaluator"
+requires-python = ">=3.11,<3.15"
+dependencies = [
+  "fastapi",
+  "uvicorn[standard]",
+  "pydantic>=2.10",
+  "pyyaml>=6.0",
+  "httpx>=0.27",
+  "python-multipart>=0.0.18",
+  "ruff>=0.14",
+  "radon>=6.0",
+  "vulture>=2.14",
+  "coverage>=7.10",
+  "hypothesis>=6.120",
+  "bandit>=1.8",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "mypy>=1.14",
+  "playwright>=1.50",
+]
+
+[project.scripts]
+forge = "forgebench.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["forgebench*", "runner*", "fixtures"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+exclude = ["fixtures/repos", "frontend", ".venv", "hackathon/tasks", "hackathon/harbor_runs", "hackathon/submission", "hackathon/audit_evidence"]
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "I", "UP", "SIM", "RET", "BLE", "PGH003"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "stubs"
+warn_unused_ignores = true
+exclude = ["^fixtures/", "^frontend/", "^\\.venv/"]

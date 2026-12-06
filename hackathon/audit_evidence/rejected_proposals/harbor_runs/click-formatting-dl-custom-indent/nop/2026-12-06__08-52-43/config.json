@@ -1,0 +1,18 @@
+{
+    "job_name": "2026-12-06__08-52-43",
+    "jobs_dir": "/Users/apple/Desktop/ForgeBench/hackathon/harbor_runs/click-formatting-dl-custom-indent/nop",
+    "environment": {
+        "type": "docker",
+        "delete": false
+    },
+    "agents": [
+        {
+            "name": "nop"
+        }
+    ],
+    "tasks": [
+        {
+            "path": "/Users/apple/Desktop/ForgeBench/hackathon/tasks/click-formatting-dl-custom-indent"
+        }
+    ]
+}

@@ -1,0 +1,83 @@
+# Proposed policy config. Implement schema validation and freeze by hash per task.
+schema_version: 1
+policy_id: forgebench-pilot-v1
+certification:
+  min_independent_references: 2
+  mandatory_requirement_coverage: 1.0
+  min_eligible_mutants: 5
+  target_eligible_mutants: 20
+  min_mutation_score: 0.90
+  require_all_critical_mutants_killed: true
+  allow_unresolved_critical_mutants: false
+  clean_replay_runs: 5
+  require_no_regressions: true
+  require_holdout_pass: true
+  require_no_unresolved_review: true
+  require_no_block_findings: true
+  changed_branch_coverage_target: 0.80
+minimality:
+  comparator: min_approved_reference_semantic_edit_volume
+  token_algorithm: python_token_diff_v1
+  advisory_ratio: 1.5
+  review_ratio: 2.0
+  ratio_zero_reference: not_applicable
+  min_raw_churn_lines_for_noise_review: 30
+  formatting_only_churn_review_fraction: 0.70
+complexity:
+  cyclomatic_review_above: 10
+  nesting_review_above: 4
+  executable_function_lines_review_above: 60
+  delta_only: true
+  duplication_min_tokens: 30
+  duplication_score_saturation_fraction: 0.10
+prose:
+  first_party_new_em_dash: block
+  candidate_new_em_dash: warn
+  decorative_banners: warn
+  scope: added_comments_docstrings_and_authored_markdown_prose
+  exclude: [literal_data, quoted_text, third_party, licenses, generated_files]
+performance:
+  warmups: 3
+  repetitions: 10
+  slowdown_review_ratio: 1.25
+  memory_review_ratio: 1.50
+  noise_cv_limit: 0.10
+  required_only_if_published: true
+budgets:
+  repair_rounds_per_task: 2
+  reference_attempts_per_role: 2
+  reduction_attempts: 3
+  max_parallel_runner_jobs: 2
+  execution_timeout_seconds: 120
+  execution_memory_mb: 2048
+  execution_cpu_count: 2
+  execution_pid_limit: 128
+  max_patch_bytes: 1048576
+  max_log_bytes: 2097152
+  # Require per-run token/cost and wall budgets in the job configuration.
+scoring:
+  weights:
+    minimality: 25
+    complexity: 15
+    duplication: 10
+    scope: 15
+    maintainability: 20
+    test_quality: 15
+  maintainability_review_penalty: 3
+  maintainability_warn_penalty: 1
+  maintainability_penalty_saturation: 10
+  style_only_in_composite: false
+  rank_only_functional_pass: true
+  require_same_applicability_mask: true
+  unavailable: incomplete
+  not_applicable: exclude_weight
+rules:
+  hard_integrity: [CQ02, CQ18]
+  review_by_default: [CQ04, CQ05, CQ06, CQ07, CQ08, CQ09, CQ11, CQ12, CQ13, CQ14, CQ15, CQ16, CQ22, CQ23, CQ24, CQ26, CQ27, CQ28, CQ31]
+  warn_by_default: [CQ19, CQ20, CQ21, CQ29, CQ30]
+  conditional_block: [CQ01, CQ03, CQ10, CQ12, CQ15, CQ16, CQ17, CQ25, CQ26, CQ27, CQ28, CQ32]
+  notes: 'See CODE_QUALITY_STANDARD.md for conditions and exemptions. A rule may be review or block depending on confirmed evidence.'
+diversity:
+  symbol_jaccard_review: 0.70
+  contract_token_similarity_review: 0.80
+  exact_signature_duplicate: true

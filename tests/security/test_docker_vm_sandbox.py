@@ -335,3 +335,152 @@ def test_docker_vm_rejects_symlink_escape_and_isolates_holdout_files(tmp_path: P
     assert rep.exit_code == 0, rep.stdout_excerpt + rep.stderr_excerpt
     assert rep.passed_count == 1
     assert _active_runner_containers() == []
+
+
+def _make_minimal_harbor_repo_and_task(base: Path) -> tuple[Path, Path, str, str]:
+    from forgebench.evaluation.harbor import HarborTaskSpec, export_harbor_task
+    from forgebench.quality.diff import build_unified_diff
+
+    repo_dir = base / "mini_repo"
+    (repo_dir / "src" / "mini").mkdir(parents=True)
+    (repo_dir / "tests").mkdir(parents=True)
+    (repo_dir / "src" / "mini" / "__init__.py").write_text("", encoding="utf-8")
+    orig_mod = "def add(a: int, b: int) -> int:\n    return a + b\n"
+    patched_mod = (
+        "def add(a: int, b: int, *, double: bool = False) -> int:\n"
+        "    total = a + b\n"
+        "    if double:\n"
+        "        return total * 2\n"
+        "    return total\n"
+    )
+    (repo_dir / "src" / "mini" / "calc.py").write_text(orig_mod, encoding="utf-8")
+    (repo_dir / "tests" / "test_calc.py").write_text(
+        "from mini.calc import add\n\ndef test_add_base() -> None:\n    assert add(2, 3) == 5\n",
+        encoding="utf-8",
+    )
+    patch_text = build_unified_diff("src/mini/calc.py", orig_mod, patched_mod)
+    feature_code = (
+        "from mini.calc import add\n\n"
+        "def test_double_positive() -> None:\n    assert add(2, 3, double=True) == 10\n\n"
+        "def test_double_zero() -> None:\n    assert add(0, 4, double=True) == 8\n\n"
+        "def test_double_false() -> None:\n    assert add(2, 3, double=False) == 5\n\n"
+        "def test_double_negative() -> None:\n    assert add(-1, 3, double=True) == 4\n"
+    )
+    spec = HarborTaskSpec(
+        task_id="mini-add-double-option",
+        title="Add double option to add()",
+        repository_url="https://github.com/example/mini",
+        base_commit="a" * 40,
+        instruction_md="# Add double flag\n\nSupport optional double=True.\n",
+        solution_patch=patch_text,
+        feature_test_code=feature_code,
+        fail_to_pass=[
+            "tests/test_feature.py::test_double_positive",
+            "tests/test_feature.py::test_double_zero",
+            "tests/test_feature.py::test_double_false",
+            "tests/test_feature.py::test_double_negative",
+        ],
+        pass_to_pass=["tests/test_calc.py"],
+        target_files=["src/mini/calc.py"],
+    )
+    task_dir = export_harbor_task(spec, base / "harbor_task")
+    return repo_dir, task_dir, patch_text, feature_code
+
+
+def test_harbor_preflight_and_mutation_require_explicit_opt_in_for_trusted_local(
+    tmp_path: Path,
+) -> None:
+    from forgebench.domain.policy import load_policy
+    from forgebench.evaluation.harbor import run_harbor_mutation_and_quality
+    from forgebench.factory.harbor_pipeline import _preflight_verify_task
+
+    repo_dir, task_dir, patch_text, feature_code = _make_minimal_harbor_repo_and_task(tmp_path)
+    policy = load_policy(REPO_ROOT / "policies" / "default.yaml")
+
+    with pytest.raises(ForgeBenchError) as pre_exc:
+        _preflight_verify_task(
+            repo_dir=repo_dir,
+            patch_text=patch_text,
+            target_file="src/mini/calc.py",
+            test_code=feature_code,
+            pass_to_pass=["tests/test_calc.py"],
+            isolation_mode=IsolationMode.TRUSTED_LOCAL_SUBPROCESS,
+        )
+    assert pre_exc.value.code == ErrorCode.FORBIDDEN_SCOPE
+
+    with pytest.raises(ForgeBenchError) as mut_exc:
+        run_harbor_mutation_and_quality(
+            task_dir,
+            repo_dir,
+            policy,
+            isolation_mode=IsolationMode.TRUSTED_LOCAL_SUBPROCESS,
+        )
+    assert mut_exc.value.code == ErrorCode.FORBIDDEN_SCOPE
+
+    with pytest.warns(RuntimeWarning, match="LOWER-ASSURANCE MODE"):
+        summary = run_harbor_mutation_and_quality(
+            task_dir,
+            repo_dir,
+            policy,
+            isolation_mode=IsolationMode.TRUSTED_LOCAL_SUBPROCESS,
+            allow_trusted_local=True,
+        )
+    assert summary.isolation_mode == IsolationMode.TRUSTED_LOCAL_SUBPROCESS.value
+    assert summary.assurance_label == "lower_assurance_trusted_local"
+    assert summary.isolation_warning is not None
+    assert "LOWER-ASSURANCE MODE" in summary.isolation_warning
+    assert summary.killed_mutants >= 1
+
+
+def test_harbor_preflight_and_mutation_execute_inside_docker_vm_by_default(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _require_docker()
+    monkeypatch.setenv("FORGEBENCH_MODEL_API_KEY", "fb-harbor-secret-must-not-leak")
+    from forgebench.domain.policy import load_policy
+    from forgebench.evaluation.harbor import run_harbor_mutation_and_quality
+    from forgebench.factory.harbor_pipeline import _preflight_verify_task
+
+    repo_dir, task_dir, patch_text, _ = _make_minimal_harbor_repo_and_task(tmp_path)
+    policy = load_policy(REPO_ROOT / "policies" / "default.yaml")
+
+    sandbox_asserting_tests = (
+        "import os\n"
+        "from mini.calc import add\n\n"
+        "def _assert_sandbox() -> None:\n"
+        "    assert os.getuid() == 65534\n"
+        "    assert 'FORGEBENCH_MODEL_API_KEY' not in os.environ\n"
+        "    status = open('/proc/self/status').read()\n"
+        "    assert 'CapEff:\t0000000000000000' in status\n\n"
+        "def test_double_one() -> None:\n"
+        "    _assert_sandbox()\n"
+        "    assert add(2, 3, double=True) == 10\n\n"
+        "def test_double_two() -> None:\n"
+        "    _assert_sandbox()\n"
+        "    assert add(1, 4, double=True) == 10\n\n"
+        "def test_double_three() -> None:\n"
+        "    _assert_sandbox()\n"
+        "    assert add(2, 3, double=False) == 5\n\n"
+        "def test_double_four() -> None:\n"
+        "    _assert_sandbox()\n"
+        "    assert add(-1, 3, double=True) == 4\n"
+    )
+    ok, collected, msg = _preflight_verify_task(
+        repo_dir=repo_dir,
+        patch_text=patch_text,
+        target_file="src/mini/calc.py",
+        test_code=sandbox_asserting_tests,
+        pass_to_pass=["tests/test_calc.py"],
+    )
+    assert ok is True, msg
+    assert len(collected) == 4
+    assert _active_runner_containers() == []
+
+    summary = run_harbor_mutation_and_quality(task_dir, repo_dir, policy)
+    assert summary.isolation_mode == IsolationMode.DOCKER_VM_ISOLATED.value
+    assert summary.assurance_label == "docker_vm_sandboxed"
+    assert summary.isolation_warning is None
+    assert summary.eligible_mutants >= 1
+    assert summary.killed_mutants == summary.eligible_mutants
+    assert _active_runner_containers() == []

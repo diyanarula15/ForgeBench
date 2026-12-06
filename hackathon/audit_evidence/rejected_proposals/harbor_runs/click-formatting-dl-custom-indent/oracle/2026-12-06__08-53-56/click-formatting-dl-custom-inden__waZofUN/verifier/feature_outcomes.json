@@ -1,0 +1,9 @@
+{
+  "test_feature.py::test_write_dl_indent_first_default_behavior": "passed",
+  "test_feature.py::test_write_dl_indent_first_false_no_prefix": "passed",
+  "test_feature.py::test_write_dl_second_column_alignment_with_indent": "passed",
+  "test_feature.py::test_write_dl_indent_first_false_second_column_alignment": "passed",
+  "test_feature.py::test_write_dl_text_width_subtraction": "passed",
+  "test_feature.py::test_write_dl_invalid_rows_raises_typeerror": "passed",
+  "test_feature.py::test_write_dl_long_term_forces_newline": "passed"
+}

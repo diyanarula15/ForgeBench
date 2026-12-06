@@ -1,0 +1,18 @@
+{
+    "job_name": "2026-12-06__13-23-46",
+    "jobs_dir": "/Users/apple/Desktop/ForgeBench/hackathon/harbor_runs/click-group-command-alias-support/nop",
+    "environment": {
+        "type": "docker",
+        "delete": false
+    },
+    "agents": [
+        {
+            "name": "nop"
+        }
+    ],
+    "tasks": [
+        {
+            "path": "/Users/apple/Desktop/ForgeBench/hackathon/tasks/click-group-command-alias-support"
+        }
+    ]
+}

@@ -121,9 +121,9 @@ export function FactoryConfigScreen({
 
             <div>
               <div className="meta-text" style={{ marginBottom: 6 }}>Target Categories</div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
                 {ALL_CATEGORIES.map((cat) => (
-                  <label key={cat} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+                  <label key={cat} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 15 }}>
                     <input
                       type="checkbox"
                       checked={categories.includes(cat)}

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import ast
+import io
+import keyword
 import re
+import tokenize
 
 from forgebench.domain.canonical import sha256_bytes, sha256_json
 from forgebench.domain.models import (
@@ -11,6 +14,8 @@ from forgebench.domain.models import (
     ExecutionReport,
     GateOutcome,
     GateStatus,
+    MutantRecord,
+    MutantStatus,
     TaskCategory,
     TaskContract,
 )
@@ -207,13 +212,119 @@ def check_g05_regression(
     )
 
 
+class _AlphaRenameTransformer(ast.NodeTransformer):
+    """Alpha-rename local bindings and parameter names while preserving public API and control flow."""
+
+    def __init__(self) -> None:
+        self._map: dict[str, str] = {}
+        self._bound: set[str] = set()
+
+    def _slot(self, name: str) -> str:
+        if name not in self._map:
+            self._map[name] = f"_v{len(self._map)}"
+        return self._map[name]
+
+    def _bind_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> ast.AST:
+        if (
+            node.body
+            and isinstance(node.body[0], ast.Expr)
+            and isinstance(node.body[0].value, ast.Constant)
+            and isinstance(node.body[0].value.value, str)
+        ):
+            node.body = node.body[1:]
+        for arg in (
+            *node.args.posonlyargs,
+            *node.args.args,
+            *node.args.kwonlyargs,
+            *([node.args.vararg] if node.args.vararg else []),
+            *([node.args.kwarg] if node.args.kwarg else []),
+        ):
+            if arg.arg not in {"self", "cls"}:
+                self._bound.add(arg.arg)
+                arg.arg = self._slot(arg.arg)
+        for child in ast.walk(node):
+            if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store):
+                self._bound.add(child.id)
+            elif isinstance(child, ast.ExceptHandler) and child.name:
+                self._bound.add(child.name)
+                child.name = self._slot(child.name)
+        self.generic_visit(node)
+        return node
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.AST:
+        return self._bind_function(node)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> ast.AST:
+        return self._bind_function(node)
+
+    def visit_Name(self, node: ast.Name) -> ast.AST:
+        if node.id in self._bound:
+            node.id = self._slot(node.id)
+        return node
+
+
+def _alpha_normalize_patch_structure(patch_text: str) -> str:
+    """Canonicalize added Python lines by alpha-renaming local identifiers so variable renaming cannot pass G06."""
+    added_lines: list[str] = []
+    for raw in patch_text.splitlines():
+        if raw.startswith("+++") or raw.startswith("---"):
+            continue
+        if raw.startswith("+"):
+            added_lines.append(raw[1:])
+    added_src = "\n".join(added_lines)
+    if not added_src.strip():
+        return ""
+    non_empty = [ln for ln in added_lines if ln.strip()]
+    min_indent = min((len(ln) - len(ln.lstrip(" ")) for ln in non_empty), default=0)
+    dedented = "\n".join(ln[min_indent:] if len(ln) >= min_indent else ln for ln in added_lines)
+    try:
+        tree = ast.parse(dedented)
+        return ast.dump(_AlphaRenameTransformer().visit(tree), include_attributes=False)
+    except SyntaxError:
+        pass
+    builtins_set = (
+        frozenset(dir(__builtins__))
+        if not isinstance(__builtins__, dict)
+        else frozenset(__builtins__.keys())
+    )
+    mapping: dict[str, str] = {}
+    out: list[str] = []
+    prev_tok = ""
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(added_src).readline):
+            if tok.type in {
+                tokenize.COMMENT,
+                tokenize.NL,
+                tokenize.NEWLINE,
+                tokenize.INDENT,
+                tokenize.DEDENT,
+                tokenize.ENDMARKER,
+                tokenize.ENCODING,
+            }:
+                continue
+            if tok.type == tokenize.NAME:
+                name = tok.string
+                if keyword.iskeyword(name) or name in builtins_set or prev_tok == ".":
+                    out.append(name)
+                else:
+                    if name not in mapping:
+                        mapping[name] = f"_v{len(mapping)}"
+                    out.append(mapping[name])
+            else:
+                out.append(tok.string)
+            prev_tok = tok.string
+    except (tokenize.TokenError, IndentationError):
+        return ""
+    return " ".join(out)
+
+
 def check_g06_fairness(
     qa_test_code: str,
     ref_a_patch: str,
     ref_b_patch: str,
     contract: TaskContract,
 ) -> GateOutcome:
-    """Detect implementation-private assertions in QA tests and confirm Reference A != Reference B."""
+    """Detect implementation-private assertions in QA tests and confirm Reference A/B structural independence."""
     private_refs = find_private_symbol_assertions(qa_test_code, contract)
     identical_refs = sha256_bytes(ref_a_patch.encode("utf-8")) == sha256_bytes(
         ref_b_patch.encode("utf-8")
@@ -221,24 +332,32 @@ def check_g06_fairness(
     toks_a = extract_python_semantic_tokens(ref_a_patch)
     toks_b = extract_python_semantic_tokens(ref_b_patch)
     same_tokens = toks_a == toks_b
+    norm_a = _alpha_normalize_patch_structure(ref_a_patch)
+    norm_b = _alpha_normalize_patch_structure(ref_b_patch)
+    ast_isomorphic = bool(norm_a and norm_b and norm_a == norm_b)
 
     issues: list[str] = []
     if private_refs:
         issues.append(f"Tests reference undeclared private symbols: {private_refs}")
     if identical_refs or same_tokens:
         issues.append("Reference A and Reference B are identical")
+    elif ast_isomorphic:
+        issues.append(
+            "Reference A and Reference B are structurally isomorphic (differ only by local variable renaming)"
+        )
 
     passed = not issues
     return GateOutcome(
         gate_id="G06",
         name="fairness",
         status=GateStatus.PASS if passed else GateStatus.FAIL,
-        summary="Public-interface behavioral tests verified and Reference A/B are distinct"
+        summary="Public-interface behavioral tests verified and Reference A/B are structurally distinct"
         if passed
         else "; ".join(issues),
         details={
             "private_symbol_references": private_refs,
-            "references_distinct": not (identical_refs or same_tokens),
+            "references_distinct": not (identical_refs or same_tokens or ast_isomorphic),
+            "ast_isomorphic": ast_isomorphic,
         },
     )
 
@@ -249,6 +368,7 @@ def check_g07_traceability(
     trace_matrix: dict[str, list[str]],
     visible_report: ExecutionReport,
     visible_report_hash: str,
+    mutants: list[MutantRecord] | None = None,
 ) -> GateOutcome:
     """Verify 100% mandatory requirement coverage with real executed assertions and no skips."""
     mandatory_ids = [r.id for r in contract.requirements if r.priority == "mandatory"]
@@ -287,12 +407,41 @@ def check_g07_traceability(
 
     untraced_tests = sorted(t for t in defined_tests if t not in mapped_all)
     coverage_ratio = (len(covered) / len(mandatory_ids)) if mandatory_ids else 0.0
+
+    mutant_verified_ids: list[str] = []
+    unverified_by_mutation: list[str] = []
+    targeted_req_count = 0
+    if mutants:
+        for req_id in mandatory_ids:
+            req_killed = [
+                m
+                for m in mutants
+                if m.requirement_id == req_id and m.eligible and m.status == MutantStatus.KILLED
+            ]
+            if not req_killed:
+                continue
+            targeted_req_count += 1
+            mapped_funcs = set(trace_matrix.get(req_id, []))
+            killed_by_mapped = any(
+                kt.split("::")[-1].split("[")[0] in mapped_funcs
+                for m in req_killed
+                for kt in m.killing_tests
+            )
+            if killed_by_mapped:
+                mutant_verified_ids.append(req_id)
+            else:
+                unverified_by_mutation.append(req_id)
+
+    exec_backed_ratio = (
+        round(len(mutant_verified_ids) / targeted_req_count, 4) if targeted_req_count > 0 else None
+    )
     passed = (
         coverage_ratio >= 1.0
         and not uncovered
         and not skipped_mapped
         and not untraced_tests
         and not weak_tests
+        and not unverified_by_mutation
     )
     return GateOutcome(
         gate_id="G07",
@@ -300,8 +449,17 @@ def check_g07_traceability(
         status=GateStatus.PASS if passed else GateStatus.FAIL,
         summary=(
             f"Mandatory coverage {len(covered)}/{len(mandatory_ids)} (100%) with meaningful assertions"
+            + (
+                f" ({len(mutant_verified_ids)}/{targeted_req_count} mutant-verified)"
+                if targeted_req_count > 0
+                else ""
+            )
             if passed
-            else f"Traceability incomplete: uncovered={uncovered}, untraced={untraced_tests}, weak={sorted(weak_tests)}, skipped={skipped_mapped}"
+            else (
+                f"Traceability incomplete: uncovered={uncovered}, untraced={untraced_tests}, "
+                f"weak={sorted(weak_tests)}, skipped={skipped_mapped}, "
+                f"mutant_unverified={unverified_by_mutation}"
+            )
         ),
         evidence_hashes=[visible_report_hash],
         details={
@@ -311,6 +469,9 @@ def check_g07_traceability(
             "untraced_tests": untraced_tests,
             "weak_tests": sorted(weak_tests),
             "skipped_tests": skipped_mapped,
+            "mutant_verified_ids": mutant_verified_ids,
+            "unverified_by_mutation": unverified_by_mutation,
+            "execution_backed_coverage_ratio": exec_backed_ratio,
             "trace_matrix_hash": sha256_json(trace_matrix),
         },
     )

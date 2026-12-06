@@ -1,0 +1,13 @@
+{
+    "job_name": "2026-12-06__09-02-26",
+    "jobs_dir": "/Users/apple/Desktop/ForgeBench/hackathon/harbor_runs/click-exception-exit-code-override/oracle",
+    "environment": {
+        "type": "docker",
+        "delete": false
+    },
+    "tasks": [
+        {
+            "path": "/Users/apple/Desktop/ForgeBench/hackathon/tasks/click-exception-exit-code-override"
+        }
+    ]
+}

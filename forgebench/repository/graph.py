@@ -75,11 +75,23 @@ class RepositoryGraph(BaseModel):
         path_part, sym_part = evidence_ref.split(":", 1)
         if path_part not in set(self.files):
             return False
+        # Compute valid module prefixes for path_part (with and without leading src/).
+        mod_prefixes: set[str] = set()
+        for candidate in (path_part, path_part[4:] if path_part.startswith("src/") else path_part):
+            if candidate.endswith("/__init__.py"):
+                mod_prefixes.add(candidate[: -len("/__init__.py")].replace("/", "."))
+            elif candidate.endswith(".py"):
+                mod_prefixes.add(candidate[:-3].replace("/", "."))
+        normalized_sym = sym_part
+        for prefix in sorted(mod_prefixes, key=len, reverse=True):
+            if prefix and sym_part.startswith(prefix + "."):
+                normalized_sym = sym_part[len(prefix) + 1 :]
+                break
         for sym in self.symbols:
             if sym.path == path_part and (
-                sym.name == sym_part
-                or sym.qualified_name == sym_part
-                or sym.qualified_name.endswith("." + sym_part)
+                sym.name == normalized_sym
+                or sym.qualified_name == normalized_sym
+                or sym.qualified_name.endswith("." + normalized_sym)
             ):
                 return True
         return False
@@ -465,3 +477,115 @@ def analyze_repository(snapshot_dir: Path, source_roots: list[str]) -> Repositor
         uncertainties=uncertainties,
         conventions=conventions,
     )
+
+
+def extract_symbol_scoped_source(
+    source: str,
+    target_symbols: list[str],
+    *,
+    max_chars: int = 36000,
+) -> str:
+    """Return full file if within budget; else imports + exact verbatim target symbol AST blocks + outline.
+
+    Guarantees target definitions in the middle of large modules (e.g. 3,000-line __init__.py) are never truncated,
+    so structured file_edits old_text anchors match verbatim.
+    """
+    if len(source) <= max_chars:
+        return source
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        head = max_chars - 8000
+        return source[:head] + "\n# ... [unparseable middle omitted] ...\n" + source[-8000:]
+
+    lines = source.splitlines()
+    # Extract normalized target leaf/class names and optional L<lineno> anchors.
+    wanted: set[str] = set()
+    wanted_lines: set[int] = set()
+    for raw in target_symbols:
+        part = raw.split(":")[-1].strip()
+        if not part:
+            continue
+        if part.startswith("L") and part[1:].isdigit():
+            wanted_lines.add(int(part[1:]))
+            continue
+        wanted.add(part)
+        if "." in part:
+            wanted.add(part.split(".")[0])
+            wanted.add(part.split(".")[-1])
+
+    selected_ranges: list[tuple[int, int, str]] = []
+    outline_lines: list[str] = []
+    header_end = 0
+
+    for node in tree.body:
+        start = getattr(node, "lineno", 1)
+        end = getattr(node, "end_lineno", start)
+        if isinstance(node, (ast.Import, ast.ImportFrom)) or (
+            isinstance(node, (ast.Assign, ast.AnnAssign)) and end - start <= 12 and start <= 120
+        ):
+            header_end = max(header_end, end)
+            continue
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            is_target = node.name in wanted or any(start <= ln <= end for ln in wanted_lines)
+            if not is_target and isinstance(node, ast.ClassDef):
+                for member in node.body:
+                    if (
+                        isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))
+                        and member.name in wanted
+                    ):
+                        is_target = True
+                        break
+            if is_target:
+                selected_ranges.append((start, end, node.name))
+            elif not node.name.startswith("_"):
+                kind = "class" if isinstance(node, ast.ClassDef) else "def"
+                outline_lines.append(f"# L{start}-{end}: {kind} {node.name}(...)")
+
+    parts: list[str] = []
+    if header_end > 0:
+        parts.append("\n".join(lines[: min(header_end, 120)]))
+    if outline_lines:
+        parts.append(
+            "# === Public symbol index (use ONLY verbatim lines below for file_edits old_text) ===\n"
+            + "\n".join(outline_lines[:60])
+        )
+
+    used_chars = sum(len(p) for p in parts)
+    for ln in sorted(wanted_lines):
+        if not any(s <= ln <= e for s, e, _ in selected_ranges):
+            w_start = max(1, ln - 25)
+            w_end = min(len(lines), ln + 35)
+            selected_ranges.append((w_start, w_end, f"line_{ln}_window"))
+
+    if selected_ranges:
+        for start, end, name in sorted(selected_ranges):
+            block = "\n".join(lines[start - 1 : end])
+            header = f"# === Verbatim definition of {name} (lines {start}-{end}) ==="
+            if used_chars + len(block) + len(header) + 10 <= max_chars:
+                parts.append(header + "\n" + block)
+                used_chars += len(block) + len(header) + 2
+            else:
+                remaining = max(2000, max_chars - used_chars - len(header) - 80)
+                parts.append(header + "\n" + block[:remaining] + "\n# ... [truncated] ...")
+                used_chars = max_chars
+                break
+    else:
+        # No explicit symbol matched: include top-level public functions that fit in budget.
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                if node.name.startswith("_"):
+                    continue
+                start = node.lineno
+                end = node.end_lineno or start
+                block = "\n".join(lines[start - 1 : end])
+                if used_chars + len(block) + 40 <= max_chars:
+                    parts.append(f"# === Verbatim {node.name} (lines {start}-{end}) ===\n" + block)
+                    used_chars += len(block) + 40
+
+    # Also include file tail (up to 4000 chars) if space allows for EOF appends.
+    tail_budget = max_chars - used_chars - 80
+    if tail_budget > 1000:
+        tail = "\n".join(lines[-80:])[-tail_budget:]
+        parts.append("# === End of file ===\n" + tail)
+    return "\n\n".join(parts)

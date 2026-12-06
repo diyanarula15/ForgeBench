@@ -1,0 +1,25 @@
+schema_version = "1.4"
+
+[metadata]
+task_id = "click-utils-lazy-file-context-manager-support"
+title = "Add Context Manager Support for LazyFile Initialization"
+repository = "https://github.com/pallets/click"
+base_commit = "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1"
+license = "BSD-3-Clause"
+author_name = "PunjabiAgye oye"
+category = "feature"
+difficulty = "medium"
+generated_by = "ForgeBench Harbor Factory"
+package_version = "2"
+supersedes_version = "1"
+supersedes_tree_sha256 = "3855453abb90ba4c7514f664b0c9afe2049ad0ecf666172d339f2b009fc8e020"
+revision_reason = "Restored full sandbox-compatible upstream regression manifest (40 files, including tests/test_basic.py::test_file_lazy_mode)"
+
+[verifier]
+timeout_sec = 600.0
+
+[agent]
+timeout_sec = 600.0
+
+[environment]
+build_timeout_sec = 600.0

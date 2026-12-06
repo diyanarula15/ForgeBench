@@ -1,0 +1,15 @@
+{
+    "task": {
+        "path": "/Users/apple/Desktop/ForgeBench/hackathon/tasks/click-group-command-alias-support"
+    },
+    "trial_name": "click-group-command-alias-suppor__vLXn4G2",
+    "trials_dir": "/Users/apple/Desktop/ForgeBench/hackathon/harbor_runs/click-group-command-alias-support/nop/2026-12-06__13-23-46",
+    "agent": {
+        "name": "nop"
+    },
+    "environment": {
+        "type": "docker",
+        "delete": false
+    },
+    "job_id": "6dda31db-0b47-4c81-9c72-bcaca7f5384c"
+}

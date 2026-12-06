@@ -1,0 +1,7 @@
+{
+  "test_feature.py::test_stop_on_first_argument_basic": "failed",
+  "test_feature.py::test_stop_on_first_argument_precedence": "failed",
+  "test_feature.py::test_stop_on_first_argument_init_param": "failed",
+  "test_feature.py::test_stop_on_first_argument_default_false": "failed",
+  "test_feature.py::test_stop_on_first_argument_immediate_positional": "failed"
+}

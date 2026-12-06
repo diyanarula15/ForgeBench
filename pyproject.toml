@@ -43,7 +43,7 @@ addopts = "-ra"
 [tool.ruff]
 target-version = "py312"
 line-length = 100
-exclude = ["fixtures/repos", "frontend", ".venv"]
+exclude = ["fixtures/repos", "frontend", ".venv", "hackathon/tasks", "hackathon/harbor_runs", "hackathon/submission", "hackathon/audit_evidence"]
 
 [tool.ruff.lint]
 select = ["E", "F", "B", "I", "UP", "SIM", "RET", "BLE", "PGH003"]

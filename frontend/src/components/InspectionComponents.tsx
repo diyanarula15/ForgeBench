@@ -209,11 +209,11 @@ export function LogViewer({ events }: { events: RunEvent[] }) {
     return <div className="meta-text">No execution events recorded yet.</div>;
   }
   return (
-    <div className="diff-box mono" style={{ padding: 10 }} role="log" aria-label="Execution events">
+    <div className="diff-box mono" style={{ padding: 14 }} role="log" aria-label="Execution events">
       {events.map((ev) => (
-        <div key={ev.seq} style={{ marginBottom: 6 }}>
-          <span className="meta-text">#{ev.seq} [{ev.created_at}]</span>{' '}
-          <strong style={{ color: 'var(--accent)' }}>{ev.stage}</strong>{' '}
+        <div key={ev.seq} style={{ marginBottom: 8 }}>
+          <span style={{ color: 'var(--fb-code-meta)' }}>#{ev.seq} [{ev.created_at}]</span>{' '}
+          <strong style={{ color: 'var(--fb-orange)' }}>{ev.stage}</strong>{' '}
           <span>({ev.status})</span>: {ev.message}
         </div>
       ))}
@@ -231,22 +231,22 @@ export function MutantSummaryBar({ mutants }: { mutants: MutantRecord[] }) {
   const rate = denom > 0 ? `${((killed / denom) * 100).toFixed(1)}%` : 'N/A';
 
   return (
-    <div className="grid-4" style={{ marginBottom: 12 }}>
+    <div className="grid-4" style={{ marginBottom: 16 }}>
       <div className="panel" style={{ marginBottom: 0 }}>
-        <div className="meta-text">Eligible Kill Rate</div>
-        <div className="mono" style={{ fontSize: 18, fontWeight: 600 }}>{killed} / {denom} ({rate})</div>
+        <div className="meta-text" style={{ fontWeight: 600 }}>Eligible Kill Rate</div>
+        <div className="mono" style={{ fontSize: 22, fontWeight: 700, color: 'var(--fb-navy)', marginTop: 4 }}>{killed} / {denom} ({rate})</div>
       </div>
       <div className="panel" style={{ marginBottom: 0 }}>
-        <div className="meta-text">Survived Eligible</div>
-        <div className="mono" style={{ fontSize: 18, fontWeight: 600 }}>{survived}</div>
+        <div className="meta-text" style={{ fontWeight: 600 }}>Survived Eligible</div>
+        <div className="mono" style={{ fontSize: 22, fontWeight: 700, color: 'var(--fb-navy)', marginTop: 4 }}>{survived}</div>
       </div>
       <div className="panel" style={{ marginBottom: 0 }}>
-        <div className="meta-text">Excluded (Invalid / Equiv)</div>
-        <div className="mono" style={{ fontSize: 18, fontWeight: 600 }}>{invalid} / {equiv}</div>
+        <div className="meta-text" style={{ fontWeight: 600 }}>Excluded (Invalid / Equiv)</div>
+        <div className="mono" style={{ fontSize: 22, fontWeight: 700, color: 'var(--fb-navy)', marginTop: 4 }}>{invalid} / {equiv}</div>
       </div>
       <div className="panel" style={{ marginBottom: 0 }}>
-        <div className="meta-text">Inconclusive</div>
-        <div className="mono" style={{ fontSize: 18, fontWeight: 600 }}>{inc}</div>
+        <div className="meta-text" style={{ fontWeight: 600 }}>Inconclusive</div>
+        <div className="mono" style={{ fontSize: 22, fontWeight: 700, color: 'var(--fb-navy)', marginTop: 4 }}>{inc}</div>
       </div>
     </div>
   );

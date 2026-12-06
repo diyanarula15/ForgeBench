@@ -1,0 +1,15 @@
+{
+    "task": {
+        "path": "/Users/apple/Desktop/ForgeBench/hackathon/tasks/click-shell-completion-metadata-filtering"
+    },
+    "trial_name": "click-shell-completion-metadata__Eoc5kJA",
+    "trials_dir": "/Users/apple/Desktop/ForgeBench/hackathon/harbor_runs/click-shell-completion-metadata-filtering/nop/2026-12-06__09-09-15",
+    "agent": {
+        "name": "nop"
+    },
+    "environment": {
+        "type": "docker",
+        "delete": false
+    },
+    "job_id": "a4668ad1-edca-49d4-b3d0-4e109670085b"
+}

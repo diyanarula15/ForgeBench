@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import platform
 import re
 import sqlite3
@@ -11,6 +12,8 @@ import threading
 import uuid
 from pathlib import Path
 from typing import Literal
+
+from pydantic import ValidationError
 
 from forgebench import __version__
 from forgebench.config import AccessScope, Settings, load_settings
@@ -34,6 +37,7 @@ from forgebench.domain.models import (
 from forgebench.domain.policy import QualityPolicy, load_policy
 from forgebench.evaluation.bundle import export_task_zip, rows_to_csv, rows_to_jsonl
 from forgebench.evaluation.candidate import evaluate_candidate_patch, replay_frozen_task
+from forgebench.evaluation.harbor import load_harbor_suite_report
 from forgebench.evaluation.runner_client import RunnerClient
 from forgebench.factory.pipeline import FactoryRunConfig, TaskFactoryPipeline
 from forgebench.model_gateway import ModelClient
@@ -47,11 +51,19 @@ from forgebench.repository.ingest import import_git_snapshot
 from forgebench.repository.python_adapter import PythonRepositoryAdapter
 from runner.protocol import ResourceLimits, check_docker_daemon
 
+_ACTIVE_WORKERS_LOCK = threading.Lock()
+_ACTIVE_LOCAL_WORKERS: set[str] = set()
+
 
 class ApplicationService:
     """Single orchestration surface shared by CLI and HTTP API."""
 
-    def __init__(self, settings: Settings | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        *,
+        auto_resume_queued: bool = True,
+    ) -> None:
         self.settings = settings or load_settings()
         self.default_policy: QualityPolicy = load_policy(self.settings.policy_path)
         self.db = Database(self.settings.db_path)
@@ -80,6 +92,144 @@ class ApplicationService:
             runner_client=self.runner_client,
             model_client=self.model_client,
         )
+        self._worker_id = f"worker-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        self._recovery_threads: list[threading.Thread] = []
+        self.recover_stale_runs(auto_resume=auto_resume_queued)
+
+    def recover_stale_runs(self, *, auto_resume: bool = True) -> list[dict[str, object]]:
+        """Recover orphaned RUNNING jobs/runs (expired lease OR dead worker PID) and resume queued runs."""
+        with _ACTIVE_WORKERS_LOCK:
+            active_owners = set(_ACTIVE_LOCAL_WORKERS)
+        recovered_jobs = self.jobs.recover_expired_leases(active_local_owners=active_owners)
+        now = utc_now_iso()
+        recovered_runs: list[dict[str, object]] = []
+        with self.db.transaction() as conn:
+            for item in recovered_jobs:
+                rid = item.get("run_id")
+                if not rid:
+                    continue
+                next_run_state = (
+                    RunState.FAILED.value
+                    if item["next_state"] == "FAILED"
+                    else RunState.QUEUED.value
+                )
+                cur = conn.execute(
+                    "UPDATE runs SET state = ?, updated_at = ? WHERE id = ? AND state = ?;",
+                    (next_run_state, now, str(rid), RunState.RUNNING.value),
+                )
+                if cur.rowcount > 0:
+                    recovered_runs.append(
+                        {
+                            "run_id": str(rid),
+                            "job_id": item["id"],
+                            "state": next_run_state,
+                            "reason": item.get("reason", "lease_expired"),
+                        }
+                    )
+            # Catch runs stuck in RUNNING with no active RUNNING job lease.
+            orphans = conn.execute(
+                """
+                SELECT r.id,
+                       EXISTS (
+                         SELECT 1 FROM jobs j WHERE j.run_id = r.id AND j.state = 'QUEUED'
+                       ) AS has_queued_job
+                FROM runs r
+                WHERE r.state = 'RUNNING'
+                  AND NOT EXISTS (
+                    SELECT 1 FROM jobs j WHERE j.run_id = r.id AND j.state = 'RUNNING'
+                  );
+                """
+            ).fetchall()
+            for row in orphans:
+                rid = str(row["id"])
+                target_state = (
+                    RunState.QUEUED.value
+                    if int(row["has_queued_job"]) > 0
+                    else RunState.FAILED.value
+                )
+                conn.execute(
+                    "UPDATE runs SET state = ?, updated_at = ? WHERE id = ?;",
+                    (target_state, now, rid),
+                )
+                recovered_runs.append(
+                    {"run_id": rid, "job_id": None, "state": target_state, "reason": "orphan_run"}
+                )
+        for rec in recovered_runs:
+            self.events.append(
+                str(rec["run_id"]),
+                stage="recovery",
+                status="recovered",
+                message=f"Recovered orphaned run ({rec.get('reason', 'lease_expired')}) -> {rec['state']}",
+                metadata=rec,
+            )
+        if auto_resume:
+            self.resume_queued_runs(run_async=True)
+        return recovered_runs
+
+    def resume_queued_runs(self, *, run_async: bool = True) -> list[dict[str, object]]:
+        """Claim and execute durable QUEUED factory_run jobs left after restart or requeue."""
+        queued_jobs = self.jobs.list_queued_jobs(step="factory_run")
+        dispatched: list[dict[str, object]] = []
+        for job in queued_jobs:
+            raw_rid = job.get("run_id")
+            if not isinstance(raw_rid, str) or not raw_rid:
+                continue
+            rid: str = raw_rid
+            job_id = str(job["id"])
+            with self.db.read() as conn:
+                run_row = conn.execute(
+                    "SELECT state, config_json FROM runs WHERE id = ?;", (rid,)
+                ).fetchone()
+            if run_row is None or str(run_row["state"]) in {
+                RunState.COMPLETED.value,
+                RunState.CANCELLED.value,
+                RunState.FAILED.value,
+            }:
+                continue
+            try:
+                config = FactoryRunConfig.model_validate_json(str(run_row["config_json"]))
+            except (ValidationError, ValueError) as exc:
+                self.jobs.fail(
+                    job_id,
+                    error_code=ErrorCode.CONFIG_INVALID.value,
+                    error_message=f"Cannot resume queued run with invalid config_json: {exc}",
+                )
+                with self.db.transaction() as conn:
+                    conn.execute(
+                        "UPDATE runs SET state = ?, updated_at = ? WHERE id = ?;",
+                        (RunState.FAILED.value, utc_now_iso(), rid),
+                    )
+                continue
+
+            if run_async:
+
+                def _run_bg(
+                    r_id: str = rid, j_id: str = job_id, cfg: FactoryRunConfig = config
+                ) -> None:
+                    try:
+                        self._execute_factory_job(run_id=r_id, job_id=j_id, config=cfg)
+                    except (ForgeBenchError, OSError, sqlite3.Error, ValueError, RuntimeError):
+                        # Failure is already persisted to jobs, runs, and events inside _execute_factory_job.
+                        return
+
+                thread = threading.Thread(
+                    target=_run_bg, name=f"forge-resume-{rid[:8]}", daemon=True
+                )
+                self._recovery_threads.append(thread)
+                thread.start()
+                dispatched.append({"run_id": rid, "job_id": job_id, "dispatched": "async"})
+            else:
+                res = self._execute_factory_job(run_id=rid, job_id=job_id, config=config)
+                dispatched.append(
+                    {"run_id": rid, "job_id": job_id, "dispatched": "sync", "result": res}
+                )
+        return dispatched
+
+    def wait_for_recovered_runs(self, *, timeout: float = 60.0) -> None:
+        """Wait for any background recovery threads spawned on startup."""
+        for thread in list(self._recovery_threads):
+            thread.join(timeout=timeout)
+        self._recovery_threads = [t for t in self._recovery_threads if t.is_alive()]
 
     # -------------------- Health & Policies --------------------
 
@@ -180,7 +330,17 @@ class ApplicationService:
             visibility=ArtifactVisibility.PUBLIC,
             media_type="application/gzip",
         )
-        effective_mode = isolation_mode or self.settings.runner_mode
+        effective_mode: IsolationMode
+        if snapshot.source_kind == "https_allowlisted":
+            if isolation_mode == IsolationMode.TRUSTED_LOCAL_SUBPROCESS:
+                raise ForgeBenchError(
+                    ErrorCode.FORBIDDEN_SCOPE,
+                    "Remote HTTPS repository imports cannot run in trusted_local_subprocess; docker_vm_isolated is required.",
+                    status_code=403,
+                )
+            effective_mode = isolation_mode or IsolationMode.DOCKER_VM_ISOLATED
+        else:
+            effective_mode = isolation_mode or self.settings.runner_mode
         limits = ResourceLimits(
             timeout_seconds=self.default_policy.budgets.execution_timeout_seconds,
             memory_mb=self.default_policy.budgets.execution_memory_mb,
@@ -345,9 +505,9 @@ class ApplicationService:
             )
 
         policy, policy_hash = self.get_policy(policy_path)
-        env_spec = EnvironmentSpec.model_validate(env_raw)
-        baseline_report = ExecutionReport.model_validate(baseline_raw)
-        repo_graph = self.get_repository_graph(config.repository_id)
+        EnvironmentSpec.model_validate(env_raw)
+        ExecutionReport.model_validate(baseline_raw)
+        self.get_repository_graph(config.repository_id)
 
         run_id = str(uuid.uuid4())
         now = utc_now_iso()
@@ -386,35 +546,22 @@ class ApplicationService:
         job_id = self.jobs.enqueue(step="factory_run", payload={"run_id": run_id}, run_id=run_id)
         self.events.append(run_id, stage="queued", status="queued", message="Factory run enqueued")
 
-        def _execute() -> dict[str, object]:
-            try:
-                res = self.pipeline.execute_run(
-                    run_id=run_id,
-                    config=config,
-                    repo_record=repo,
-                    env_spec=env_spec,
-                    repo_graph=repo_graph,
-                    baseline_report=baseline_report,
-                    policy=policy,
-                )
-                self.jobs.complete(job_id)
-                return res
-            except Exception as exc:
-                self.jobs.fail(
-                    job_id, error_code=ErrorCode.INTERNAL_ERROR.value, error_message=str(exc)
-                )
-                with self.db.transaction() as conn:
-                    conn.execute(
-                        "UPDATE runs SET state = ?, updated_at = ? WHERE id = ?;",
-                        (RunState.FAILED.value, utc_now_iso(), run_id),
-                    )
-                self.events.append(
-                    run_id, stage="error", status="failed", message=f"Run failed: {exc}"
-                )
-                raise
-
         if run_async:
-            thread = threading.Thread(target=_execute, name=f"forge-run-{run_id[:8]}", daemon=True)
+
+            def _run_bg() -> None:
+                try:
+                    self._execute_factory_job(
+                        run_id=run_id,
+                        job_id=job_id,
+                        config=config,
+                        policy_path=policy_path,
+                    )
+                except (ForgeBenchError, OSError, sqlite3.Error, ValueError, RuntimeError):
+                    return
+
+            thread = threading.Thread(
+                target=_run_bg, name=f"forge-worker-{run_id[:8]}", daemon=True
+            )
             thread.start()
             return {
                 "run_id": run_id,
@@ -423,8 +570,87 @@ class ApplicationService:
                 "state": RunState.QUEUED.value,
             }
 
-        result = _execute()
+        result = self._execute_factory_job(
+            run_id=run_id,
+            job_id=job_id,
+            config=config,
+            policy_path=policy_path,
+        )
         return {"job_id": job_id, "status_url": f"/v1/runs/{run_id}", **result}
+
+    def _execute_factory_job(
+        self,
+        *,
+        run_id: str,
+        job_id: str,
+        config: FactoryRunConfig,
+        policy_path: Path | None = None,
+    ) -> dict[str, object]:
+        lease_seconds = 120
+        claimed = self.jobs.claim_next(
+            worker_id=self._worker_id, lease_seconds=lease_seconds, job_id=job_id
+        )
+        if claimed is None:
+            return self.get_run(run_id)
+        with _ACTIVE_WORKERS_LOCK:
+            _ACTIVE_LOCAL_WORKERS.add(self._worker_id)
+        stop_heartbeat = threading.Event()
+
+        def _heartbeat() -> None:
+            while not stop_heartbeat.wait(lease_seconds / 3.0):
+                if not self.jobs.renew_lease(
+                    job_id, worker_id=self._worker_id, lease_seconds=lease_seconds
+                ):
+                    break
+
+        hb_thread = threading.Thread(target=_heartbeat, name=f"forge-hb-{run_id[:8]}", daemon=True)
+        hb_thread.start()
+        try:
+            repo_bundle = self.get_repository(config.repository_id)
+            repo = repo_bundle["repository"]
+            env_raw = repo_bundle["environment"]
+            baseline_raw = repo_bundle["baseline"]
+            if (
+                not isinstance(repo, dict)
+                or repo.get("import_status") != "READY"
+                or not isinstance(env_raw, dict)
+                or not isinstance(baseline_raw, dict)
+            ):
+                raise ForgeBenchError(
+                    ErrorCode.BASELINE_FAILED,
+                    f"Repository {config.repository_id} is not READY for factory execution",
+                    status_code=400,
+                )
+            policy, _ = self.get_policy(policy_path)
+            env_spec = EnvironmentSpec.model_validate(env_raw)
+            baseline_report = ExecutionReport.model_validate(baseline_raw)
+            repo_graph = self.get_repository_graph(config.repository_id)
+            res = self.pipeline.execute_run(
+                run_id=run_id,
+                config=config,
+                repo_record=repo,
+                env_spec=env_spec,
+                repo_graph=repo_graph,
+                baseline_report=baseline_report,
+                policy=policy,
+            )
+            self.jobs.complete(job_id)
+            return res
+        except Exception as exc:
+            self.jobs.fail(
+                job_id, error_code=ErrorCode.INTERNAL_ERROR.value, error_message=str(exc)
+            )
+            with self.db.transaction() as conn:
+                conn.execute(
+                    "UPDATE runs SET state = ?, updated_at = ? WHERE id = ?;",
+                    (RunState.FAILED.value, utc_now_iso(), run_id),
+                )
+            self.events.append(run_id, stage="error", status="failed", message=f"Run failed: {exc}")
+            raise
+        finally:
+            stop_heartbeat.set()
+            with _ACTIVE_WORKERS_LOCK:
+                _ACTIVE_LOCAL_WORKERS.discard(self._worker_id)
 
     def list_runs(self, *, limit: int = 50, offset: int = 0) -> list[dict[str, object]]:
         with self.db.read() as conn:
@@ -757,20 +983,38 @@ class ApplicationService:
                 "SELECT id, candidate_label, functional_status, quality_status, rankable, composite_score, applicability_mask_json, result_hash, created_at FROM evaluations WHERE task_id = ? AND task_version = ? ORDER BY created_at DESC;",
                 (task_id, task_version),
             ).fetchall()
-        return [
-            {
-                "id": str(r["id"]),
-                "candidate_label": str(r["candidate_label"]),
-                "functional_status": str(r["functional_status"]),
-                "quality_status": str(r["quality_status"]),
-                "rankable": bool(r["rankable"]),
-                "composite_score": r["composite_score"],
-                "applicability_mask": json.loads(str(r["applicability_mask_json"])),
-                "result_hash": str(r["result_hash"]),
-                "created_at": str(r["created_at"]),
-            }
-            for r in rows
-        ]
+        items: list[dict[str, object]] = []
+        for r in rows:
+            result_hash = str(r["result_hash"])
+            visible_passed: bool | None = None
+            holdout_passed: bool | None = None
+            visible_only_pass = False
+            try:
+                ev_payload = self.artifacts.get_json(result_hash, scope=AccessScope.PUBLIC)
+                if isinstance(ev_payload.get("visible_passed"), bool):
+                    visible_passed = bool(ev_payload["visible_passed"])
+                if isinstance(ev_payload.get("holdout_passed"), bool):
+                    holdout_passed = bool(ev_payload["holdout_passed"])
+                visible_only_pass = bool(ev_payload.get("visible_only_pass", False))
+            except ForgeBenchError:
+                pass
+            items.append(
+                {
+                    "id": str(r["id"]),
+                    "candidate_label": str(r["candidate_label"]),
+                    "functional_status": str(r["functional_status"]),
+                    "quality_status": str(r["quality_status"]),
+                    "visible_passed": visible_passed,
+                    "holdout_passed": holdout_passed,
+                    "visible_only_pass": visible_only_pass,
+                    "rankable": bool(r["rankable"]),
+                    "composite_score": r["composite_score"],
+                    "applicability_mask": json.loads(str(r["applicability_mask_json"])),
+                    "result_hash": result_hash,
+                    "created_at": str(r["created_at"]),
+                }
+            )
+        return items
 
     def get_evaluation(self, evaluation_id: str, *, scope: AccessScope) -> dict[str, object]:
         with self.db.read() as conn:
@@ -1080,6 +1324,16 @@ class ApplicationService:
         }
 
     # -------------------- Internal Row Mappers --------------------
+
+    def get_harbor_suite(self, *, scope: AccessScope = AccessScope.PUBLIC) -> dict[str, object]:
+        """Return recorded Harbor v0.25.x generation results and scope-filtered task artifacts."""
+        suite = load_harbor_suite_report(
+            self.settings.workspace_root / "hackathon",
+            include_operator_artifacts=(scope == AccessScope.OPERATOR),
+        )
+        if suite is None:
+            return {"available": False, "scope": scope.value}
+        return {"available": True, **suite}
 
     def _insert_repository(
         self,

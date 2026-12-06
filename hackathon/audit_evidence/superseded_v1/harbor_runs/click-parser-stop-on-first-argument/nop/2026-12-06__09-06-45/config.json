@@ -1,0 +1,18 @@
+{
+    "job_name": "2026-12-06__09-06-45",
+    "jobs_dir": "/Users/apple/Desktop/ForgeBench/hackathon/harbor_runs/click-parser-stop-on-first-argument/nop",
+    "environment": {
+        "type": "docker",
+        "delete": false
+    },
+    "agents": [
+        {
+            "name": "nop"
+        }
+    ],
+    "tasks": [
+        {
+            "path": "/Users/apple/Desktop/ForgeBench/hackathon/tasks/click-parser-stop-on-first-argument"
+        }
+    ]
+}

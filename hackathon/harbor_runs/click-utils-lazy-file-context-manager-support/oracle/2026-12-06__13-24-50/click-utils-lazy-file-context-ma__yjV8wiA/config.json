@@ -1,0 +1,12 @@
+{
+    "task": {
+        "path": "/Users/apple/Desktop/ForgeBench/hackathon/tasks/click-utils-lazy-file-context-manager-support"
+    },
+    "trial_name": "click-utils-lazy-file-context-ma__yjV8wiA",
+    "trials_dir": "/Users/apple/Desktop/ForgeBench/hackathon/harbor_runs/click-utils-lazy-file-context-manager-support/oracle/2026-12-06__13-24-50",
+    "environment": {
+        "type": "docker",
+        "delete": false
+    },
+    "job_id": "3211d955-a3d9-4e02-a5b5-bbb231149305"
+}

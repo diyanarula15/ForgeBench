@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Protocol
 
@@ -54,14 +55,19 @@ def check_docker_daemon() -> bool:
     """Return True if Docker CLI is present and the daemon responds to docker info."""
     if shutil.which("docker") is None:
         return False
-    try:
-        proc = subprocess.run(
-            ["docker", "info", "--format", "{{.ServerVersion}}"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-        return proc.returncode == 0 and bool(proc.stdout.strip())
-    except (OSError, subprocess.SubprocessError):
-        return False
+    for attempt in range(2):
+        try:
+            proc = subprocess.run(
+                ["docker", "info", "--format", "{{.ServerVersion}}"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            if proc.returncode == 0 and bool(proc.stdout.strip()):
+                return True
+        except (OSError, subprocess.SubprocessError):
+            pass
+        if attempt == 0:
+            time.sleep(1.0)
+    return False

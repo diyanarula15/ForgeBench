@@ -278,6 +278,9 @@ export interface CandidateEvaluationSummary {
   candidate_label: string;
   functional_status: string;
   quality_status: string;
+  visible_passed?: boolean | null;
+  holdout_passed?: boolean | null;
+  visible_only_pass?: boolean;
   rankable: boolean;
   composite_score: number | null;
   applicability_mask: Record<string, string>;
@@ -297,6 +300,9 @@ export interface CandidateEvaluationDetail {
     assurance_label: string;
     functional_status: string;
     quality_status: string;
+    visible_passed?: boolean | null;
+    holdout_passed?: boolean | null;
+    visible_only_pass?: boolean;
     rankable: boolean;
     composite_score: number | null;
     applicability_mask: Record<string, string>;
@@ -362,4 +368,89 @@ export interface ExperimentDetail extends ExperimentSummary {
   wall_seconds: number;
   results: Record<string, unknown>;
   caveats: string[];
+}
+
+export interface HarborMutantDetail {
+  index: number;
+  operator: string;
+  path: string;
+  line: number;
+  status: string;
+  description: string;
+}
+
+export interface HarborPackageRecord {
+  task_id: string;
+  title: string;
+  target_file: string;
+  category: string;
+  difficulty: string;
+  base_commit: string;
+  harbor_status: 'HARBOR_VALIDATED' | 'HARBOR_UNVALIDATED';
+  forgebench_certification_status: string;
+  repair_rounds: number;
+  fail_to_pass: string[];
+  pass_to_pass: string[];
+  nop_reward: number | null;
+  oracle_reward: number | null;
+  nop_wall_seconds: number | null;
+  oracle_wall_seconds: number | null;
+  regression_passed_count: number | null;
+  nop_feature_passed: number | null;
+  oracle_feature_passed: number | null;
+  mutation_killed: number | null;
+  mutation_eligible: number | null;
+  mutation_kill_rate: number | null;
+  quality_status: string | null;
+  quality_score: number | null;
+  semantic_edits: number | null;
+  finding_ids: string[];
+  mutant_details: HarborMutantDetail[];
+  instruction_md: string;
+  task_toml: string;
+  dockerfile: string;
+  test_feature_py: string;
+  solution_patch?: string;
+  solve_sh?: string;
+}
+
+export interface HarborRejectedAttempt {
+  task_id: string;
+  target_file: string;
+  title: string;
+  status: string;
+  repair_rounds: number;
+  reason: string;
+}
+
+export interface HarborSuiteReport {
+  available: boolean;
+  scope: 'public' | 'operator';
+  data_provenance?: string;
+  repository?: string;
+  base_commit?: string;
+  license?: string;
+  model_name?: string;
+  ast_summary?: {
+    files_count: number;
+    test_files_count: number;
+    symbols_count: number;
+    edges_count: number;
+  };
+  telemetry_summary?: {
+    total_calls: number;
+    total_tokens_in: number;
+    total_tokens_out: number;
+    mean_latency_ms: number;
+  };
+  counts?: {
+    proposals: number;
+    validated: number;
+    rejected: number;
+    feature_tests: number;
+    mutants_killed: number;
+    mutants_eligible: number;
+  };
+  packages?: HarborPackageRecord[];
+  rejected_attempts?: HarborRejectedAttempt[];
 }

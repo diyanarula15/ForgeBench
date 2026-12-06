@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { ForgeBenchApiClient } from '../api/client';
 import type {
+  HarborSuiteReport,
   HealthReport,
   RepositoryGraph,
   RepositoryRecord,
@@ -9,16 +10,27 @@ import type {
 } from '../api/types';
 import { DataTable, EvidenceLink, MetricValue, StatusLabel } from '../components/CorePrimitives';
 
+function formatRunnerModeLabel(mode: string): string {
+  if (mode === 'docker_vm_isolated') return 'Docker VM';
+  if (mode === 'process_isolated_oracle') return 'External oracle';
+  if (mode === 'trusted_local_subprocess') return 'Local subprocess';
+  return mode;
+}
+
 export function HomeScreen({
   health,
+  apiOffline = false,
   repos,
   runs,
+  harborSuite = null,
   onNavigate,
   onSelectRun,
 }: {
   health: HealthReport | null;
+  apiOffline?: boolean;
   repos: RepositoryRecord[];
   runs: RunSummary[];
+  harborSuite?: HarborSuiteReport | null;
   onNavigate: (tab: string) => void;
   onSelectRun: (runId: string) => void;
 }) {
@@ -49,12 +61,18 @@ export function HomeScreen({
       <div className="grid-4" style={{ marginBottom: 16 }}>
         <MetricValue
           label="Runner Mode"
-          value={health ? health.runner_mode : 'Loading'}
-          sublabel={health ? (health.runner_available ? 'Available' : 'Unavailable') : ''}
+          value={health ? formatRunnerModeLabel(health.runner_mode) : apiOffline ? 'Offline' : 'Loading'}
+          sublabel={
+            health
+              ? `${health.runner_mode} · ${health.runner_available ? 'Available' : 'Unavailable'}`
+              : apiOffline
+                ? 'Start API with ./start.sh'
+                : ''
+          }
         />
         <MetricValue
           label="Model Mode"
-          value={health ? health.model_mode : 'Loading'}
+          value={health ? health.model_mode : apiOffline ? 'Offline' : 'Loading'}
           sublabel={health ? (health.model_mode === 'recorded' ? 'Deterministic fixture traces' : health.live_model_configured ? 'Key configured' : 'Missing key') : ''}
         />
         <MetricValue
@@ -134,6 +152,31 @@ export function HomeScreen({
           />
         </div>
       </div>
+
+      {harborSuite?.available && harborSuite.counts ? (
+        <div className="panel" style={{ marginTop: 16 }}>
+          <div className="section-header" style={{ marginBottom: 8 }}>
+            <div>
+              <strong>Recorded Live Harbor v0.25 Suite</strong>
+              <div className="meta-text">
+                {harborSuite.repository} @ {(harborSuite.base_commit || '').slice(0, 7)} ({harborSuite.model_name}).
+                Harbor-validated (Docker nop=0.0, oracle=1.0) is tracked separately from ForgeBench G01-G12 certification.
+              </div>
+            </div>
+            <button type="button" className="btn btn-sm" onClick={() => onNavigate('library')}>
+              Inspect Harbor Packages
+            </button>
+          </div>
+          <div className="fb-meta-strip mono">
+            <span>{harborSuite.counts.validated} Harbor-validated</span>
+            <span>{harborSuite.counts.proposals} proposals ({harborSuite.counts.rejected} rejected)</span>
+            <span>{harborSuite.counts.feature_tests} feature tests</span>
+            <span>
+              {harborSuite.counts.mutants_killed}/{harborSuite.counts.mutants_eligible} AST mutants killed
+            </span>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -285,7 +328,7 @@ export function RepoExplorerScreen({
             />
             <div style={{ maxHeight: 340, overflowY: 'auto' }}>
               {filteredFiles.map((f) => (
-                <div key={f} className="mono" style={{ padding: '4px 0', fontSize: 12 }}>
+                <div key={f} className="mono" style={{ padding: '6px 0', fontSize: 15 }}>
                   {f}
                 </div>
               ))}
@@ -318,23 +361,16 @@ export function RepoExplorerScreen({
             {viewMode === 'graph' ? (
               <svg
                 viewBox="0 0 360 300"
-                style={{ width: '100%', height: 280, background: 'var(--bg-canvas)', borderRadius: 6 }}
+                style={{
+                  width: '100%',
+                  height: 300,
+                  background: 'var(--fb-paper)',
+                  border: '2px solid var(--fb-navy)',
+                  borderRadius: 12,
+                }}
                 role="img"
                 aria-label="Repository module dependency graph"
               >
-                {modules.map((mod, idx) => {
-                  const angle = (2 * Math.PI * idx) / Math.max(1, modules.length);
-                  const cx = 180 + Math.cos(angle) * 110;
-                  const cy = 150 + Math.sin(angle) * 100;
-                  return (
-                    <g key={mod.symbol_id} onClick={() => setSelectedSymbol(mod)} style={{ cursor: 'pointer' }}>
-                      <circle cx={cx} cy={cy} r={18} fill={mod.is_test ? '#303844' : '#1C232D'} stroke="#5EEAD4" strokeWidth={1.5} />
-                      <text x={cx} y={cy + 30} textAnchor="middle" fill="var(--text-primary)" fontSize="10">
-                        {mod.name.split('.').slice(-1)[0]}
-                      </text>
-                    </g>
-                  );
-                })}
                 {graph.edges.slice(0, 24).map((edge, idx) => {
                   const sMod = modules.findIndex((m) => edge.source.startsWith(m.path));
                   const tMod = modules.findIndex((m) => edge.target.startsWith(m.path));
@@ -344,14 +380,41 @@ export function RepoExplorerScreen({
                   return (
                     <line
                       key={idx}
-                      x1={180 + Math.cos(a1) * 110}
-                      y1={150 + Math.sin(a1) * 100}
-                      x2={180 + Math.cos(a2) * 110}
-                      y2={150 + Math.sin(a2) * 100}
-                      stroke={edge.confidence === 'resolved' ? '#5EEAD4' : '#94A3B8'}
-                      strokeDasharray={edge.confidence === 'uncertain' ? '4 4' : undefined}
-                      strokeOpacity={0.65}
+                      x1={180 + Math.cos(a1) * 108}
+                      y1={146 + Math.sin(a1) * 96}
+                      x2={180 + Math.cos(a2) * 108}
+                      y2={146 + Math.sin(a2) * 96}
+                      stroke={edge.confidence === 'resolved' ? '#003D5C' : '#FF6600'}
+                      strokeWidth={2}
+                      strokeDasharray={edge.confidence === 'uncertain' ? '5 4' : undefined}
                     />
+                  );
+                })}
+                {modules.map((mod, idx) => {
+                  const angle = (2 * Math.PI * idx) / Math.max(1, modules.length);
+                  const cx = 180 + Math.cos(angle) * 108;
+                  const cy = 146 + Math.sin(angle) * 96;
+                  return (
+                    <g key={mod.symbol_id} onClick={() => setSelectedSymbol(mod)} style={{ cursor: 'pointer' }}>
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={18}
+                        fill={mod.is_test ? '#FF6600' : '#003D5C'}
+                        stroke="#071C28"
+                        strokeWidth={2}
+                      />
+                      <text
+                        x={cx}
+                        y={cy + 32}
+                        textAnchor="middle"
+                        fill="#071C28"
+                        fontSize="12"
+                        fontWeight="600"
+                      >
+                        {mod.name.split('.').slice(-1)[0]}
+                      </text>
+                    </g>
                   );
                 })}
               </svg>

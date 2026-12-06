@@ -11,10 +11,20 @@ from pathlib import Path
 import pytest
 
 from forgebench.domain.errors import ErrorCode, ForgeBenchError
+from forgebench.domain.models import ExecutionReport, IsolationMode, TestCaseOutcome
 from forgebench.factory.opportunities import select_opportunities
-from forgebench.model_gateway import AuditorOutput, ModelBudget, ModelClient
+from forgebench.model_gateway import (
+    AuditorOutput,
+    ModelBudget,
+    ModelClient,
+    PatchOutput,
+    TestSuiteOutput,
+    _extract_json_content,
+)
 from forgebench.quality.static import run_radon_complexity_and_size_delta
 from forgebench.repository.graph import analyze_repository
+from forgebench.repository.python_adapter import PythonRepositoryAdapter, RepoInspection
+from runner.protocol import ResourceLimits
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -242,3 +252,94 @@ def test_graph_and_opportunities_handle_singular_test_dir_and_substantive_init(
     opps = select_opportunities(graph, count=3, seed=42, use_recorded_catalog=False)
     assert opps
     assert all(o.target_paths == ["mylib/__init__.py"] for o in opps)
+
+
+def test_extract_json_content_strips_thought_blocks_and_fences() -> None:
+    """Reasoning tags and code fences emitted by live providers are stripped before JSON parsing."""
+    raw = (
+        '<thought>plan step 1\nstep 2</thought>\n```json\n{"approved": true, "notes": ["ok"]}\n```'
+    )
+    parsed = _extract_json_content(raw)
+    assert parsed == {"approved": True, "notes": ["ok"]}
+
+
+def test_validate_untrusted_output_rejects_test_syntax_error_and_bad_hunk(tmp_path: Path) -> None:
+    """Malformed generated tests and broken unified diffs fail closed as MODEL_SCHEMA_INVALID."""
+    client = ModelClient(mode="recorded")
+    with pytest.raises(ForgeBenchError) as syntax_exc:
+        client.validate_untrusted_output(
+            {
+                "test_path": "tests/test_bad.py",
+                "test_code": "def test_broken(:\n    pass\n",
+                "requirement_map": {"R01": ["test_broken"]},
+            },
+            schema=TestSuiteOutput,
+        )
+    assert syntax_exc.value.code == ErrorCode.MODEL_SCHEMA_INVALID
+
+    (tmp_path / "pkg.py").write_text(
+        "def add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8"
+    )
+    bad_diff = (
+        "--- a/pkg.py\n"
+        "+++ b/pkg.py\n"
+        "@@ -1,2 +1,2 @@\n"
+        "-def nonexistent_line():\n"
+        "+def still_wrong():\n"
+        "     return a + b\n"
+    )
+    with pytest.raises(ForgeBenchError) as hunk_exc:
+        client.validate_untrusted_output(
+            {"patch_text": bad_diff, "summary": "broken hunk"},
+            schema=PatchOutput,
+            snapshot_dir=tmp_path,
+        )
+    assert hunk_exc.value.code == ErrorCode.MODEL_SCHEMA_INVALID
+
+
+def test_python_adapter_build_spec_excludes_baseline_skipped_tests() -> None:
+    """Baseline-skipped optional-dependency tests must not cause false G05 regressions."""
+    adapter = PythonRepositoryAdapter()
+    inspection = RepoInspection(
+        supported=True,
+        adapter_name="python_pytest_v1",
+        reason="ok",
+        license="MIT",
+        source_roots=["src"],
+        test_paths=["tests"],
+        test_argv=["python", "-m", "pytest"],
+        lock_hash="abc123",
+        python_files=["src/mod.py"],
+        test_files=["tests/test_mod.py"],
+    )
+    report = ExecutionReport(
+        execution_id="exec-1",
+        exit_code=0,
+        duration_seconds=0.1,
+        collected_count=3,
+        passed_count=2,
+        failed_count=0,
+        error_count=0,
+        skipped_count=1,
+        isolation_mode=IsolationMode.DOCKER_VM_ISOLATED,
+        assurance_label="docker_vm_sandboxed",
+        test_outcomes=[
+            TestCaseOutcome(node_id="tests/test_mod.py::test_a", outcome="passed"),
+            TestCaseOutcome(node_id="tests/test_mod.py::test_b", outcome="passed"),
+            TestCaseOutcome(node_id="tests/test_mod.py::test_optional_dep", outcome="skipped"),
+        ],
+    )
+    spec = adapter.build_spec(
+        repository_id="repo-1",
+        inspection=inspection,
+        isolation_mode=IsolationMode.DOCKER_VM_ISOLATED,
+        docker_image="forgebench-runner:py312",
+        limits=ResourceLimits(),
+        baseline_report=report,
+        baseline_report_hash="h" * 64,
+    )
+    assert spec.baseline_passed is True
+    assert spec.baseline_test_ids == [
+        "tests/test_mod.py::test_a",
+        "tests/test_mod.py::test_b",
+    ]

@@ -1,0 +1,120 @@
+{
+    "id": "171a2206-e3da-4612-ae9b-672e8c236335",
+    "task_name": "click-formatting-dl-custom-indent",
+    "trial_name": "click-formatting-dl-custom-inden__VNDFvFR",
+    "trial_uri": "file:///Users/apple/Desktop/ForgeBench/hackathon/harbor_runs/click-formatting-dl-custom-indent/nop/2026-12-06__08-52-43/click-formatting-dl-custom-inden__VNDFvFR",
+    "task_id": {
+        "path": "/Users/apple/Desktop/ForgeBench/hackathon/tasks/click-formatting-dl-custom-indent"
+    },
+    "source": null,
+    "task_checksum": "fd56878fe3449c9156122d1f82f56b79f8a8a03b2cd75bb42880d0b8c8c6c168",
+    "config": {
+        "task": {
+            "path": "/Users/apple/Desktop/ForgeBench/hackathon/tasks/click-formatting-dl-custom-indent",
+            "git_url": null,
+            "git_commit_id": null,
+            "name": null,
+            "ref": null,
+            "overwrite": false,
+            "download_dir": null,
+            "source": null
+        },
+        "trial_name": "click-formatting-dl-custom-inden__VNDFvFR",
+        "trials_dir": "/Users/apple/Desktop/ForgeBench/hackathon/harbor_runs/click-formatting-dl-custom-indent/nop/2026-12-06__08-52-43",
+        "install_only": false,
+        "timeout_multiplier": 1.0,
+        "agent_timeout_multiplier": null,
+        "verifier_timeout_multiplier": null,
+        "agent_setup_timeout_multiplier": null,
+        "environment_build_timeout_multiplier": null,
+        "agent": {
+            "name": "nop",
+            "import_path": null,
+            "model_name": null,
+            "base_url": null,
+            "model_api_key_name": null,
+            "model_api_format": null,
+            "skip_model_parsing": false,
+            "n_concurrent": null,
+            "concurrency_group": null,
+            "skills": [],
+            "override_timeout_sec": null,
+            "override_setup_timeout_sec": null,
+            "max_timeout_sec": null,
+            "resume_trajectory": false,
+            "load_trajectory": null,
+            "extra_allowed_hosts": [],
+            "kwargs": {},
+            "mcp_servers": []
+        },
+        "user_agent": null,
+        "environment": {
+            "type": "docker",
+            "import_path": null,
+            "force_build": false,
+            "delete": false,
+            "stream": false,
+            "cpu_enforcement_policy": "auto",
+            "memory_enforcement_policy": "auto",
+            "override_cpus": null,
+            "override_memory_mb": null,
+            "override_storage_mb": null,
+            "override_gpus": null,
+            "override_tpu": null,
+            "mounts": null,
+            "extra_docker_compose": [],
+            "kwargs": {},
+            "extra_allowed_hosts": []
+        },
+        "verifier": {
+            "override_timeout_sec": null,
+            "max_timeout_sec": null,
+            "disable": false
+        },
+        "artifacts": [],
+        "extra_instruction_paths": [],
+        "extra_instructions": [],
+        "job_id": "db92632a-02d5-4a60-a49c-19be0310f676",
+        "source_trial": null
+    },
+    "agent_info": {
+        "name": "nop",
+        "version": "1.0.0",
+        "model_info": null
+    },
+    "agent_result": {
+        "n_input_tokens": null,
+        "n_cache_tokens": null,
+        "n_output_tokens": null,
+        "cost_usd": null,
+        "model_usage": null,
+        "rollout_details": null,
+        "metadata": null
+    },
+    "verifier_result": {
+        "rewards": {
+            "reward": 0.7143
+        }
+    },
+    "verifier_environment_mode": "shared",
+    "exception_info": null,
+    "started_at": "2026-12-06T03:22:44.848790Z",
+    "finished_at": "2026-12-06T03:23:29.117248Z",
+    "environment_setup": {
+        "started_at": "2026-12-06T03:22:45.373708Z",
+        "finished_at": "2026-12-06T03:22:56.842013Z"
+    },
+    "agent_setup": {
+        "started_at": "2026-12-06T03:22:56.842366Z",
+        "finished_at": "2026-12-06T03:22:56.842558Z"
+    },
+    "agent_execution": {
+        "started_at": "2026-12-06T03:22:56.842935Z",
+        "finished_at": "2026-12-06T03:22:56.851282Z"
+    },
+    "verifier": {
+        "started_at": "2026-12-06T03:23:00.102233Z",
+        "finished_at": "2026-12-06T03:23:18.136165Z"
+    },
+    "step_results": null
+}

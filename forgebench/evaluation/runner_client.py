@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import tarfile
 import tempfile
+import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -18,17 +19,22 @@ from forgebench.persistence.db import Database
 from runner.executor import RestrictedRunner
 from runner.protocol import ExecutionRequest, ResourceLimits
 
+TRUSTED_LOCAL_WARNING = (
+    "LOWER-ASSURANCE MODE: trusted_local_subprocess executes repository code on the host "
+    "without Docker VM isolation; do not use for untrusted repositories."
+)
+
 
 class RunnerClient:
     """Persists execution reports and manages ephemeral snapshot extraction."""
 
     def __init__(
         self,
-        db: Database,
-        artifacts: ArtifactStore,
+        db: Database | None = None,
+        artifacts: ArtifactStore | None = None,
         *,
         default_mode: IsolationMode = IsolationMode.TRUSTED_LOCAL_SUBPROCESS,
-        docker_image: str = "python:3.12-slim",
+        docker_image: str = "forgebench-runner:py312",
     ) -> None:
         self.db = db
         self.artifacts = artifacts
@@ -39,6 +45,12 @@ class RunnerClient:
     @contextmanager
     def checkout_snapshot(self, snapshot_artifact_hash: str) -> Iterator[Path]:
         """Extract an immutable tarball snapshot artifact into an isolated temporary directory."""
+        if self.artifacts is None:
+            raise ForgeBenchError(
+                ErrorCode.CONFIG_INVALID,
+                "RunnerClient.checkout_snapshot requires an ArtifactStore.",
+                status_code=500,
+            )
         raw_tar = self.artifacts.get_bytes(snapshot_artifact_hash, scope=AccessScope.OPERATOR)
         tmp_dir = Path(tempfile.mkdtemp(prefix="forgebench_snap_"))
         try:
@@ -63,6 +75,24 @@ class RunnerClient:
 
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
+    def execute_ephemeral(
+        self,
+        request: ExecutionRequest,
+        *,
+        allow_trusted_local: bool = False,
+    ) -> ExecutionReport:
+        """Execute a bounded test request without DB persistence, enforcing isolation policy."""
+        if request.isolation_mode == IsolationMode.TRUSTED_LOCAL_SUBPROCESS:
+            if not allow_trusted_local:
+                raise ForgeBenchError(
+                    ErrorCode.FORBIDDEN_SCOPE,
+                    "Trusted local subprocess execution requires explicit allow_trusted_local=True "
+                    "opt-in; use docker_vm_isolated for untrusted repositories or generated code.",
+                    status_code=400,
+                )
+            warnings.warn(TRUSTED_LOCAL_WARNING, RuntimeWarning, stacklevel=2)
+        return self.runner.execute(request)
+
     def run_and_record(
         self,
         request: ExecutionRequest,
@@ -73,6 +103,12 @@ class RunnerClient:
         visibility: ArtifactVisibility = ArtifactVisibility.OPERATOR,
     ) -> tuple[ExecutionReport, str]:
         """Execute a bounded test request and persist its immutable report artifact."""
+        if self.db is None or self.artifacts is None:
+            raise ForgeBenchError(
+                ErrorCode.CONFIG_INVALID,
+                "RunnerClient.run_and_record requires Database and ArtifactStore.",
+                status_code=500,
+            )
         report = self.runner.execute(request)
         meta = self.artifacts.put_json(
             report.model_dump(mode="json"),

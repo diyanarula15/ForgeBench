@@ -1,0 +1,9 @@
+{
+  "test_feature.py::test_alias_resolution": "failed",
+  "test_feature.py::test_alias_list_commands_clean": "failed",
+  "test_feature.py::test_alias_conflict_error": "failed",
+  "test_feature.py::test_alias_self_reference_error": "failed",
+  "test_feature.py::test_alias_to_info_dict": "failed",
+  "test_feature.py::test_alias_primary_name_consistency": "failed",
+  "test_feature.py::test_alias_conflicts_with_existing_command_name": "failed"
+}

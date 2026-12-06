@@ -102,9 +102,16 @@ def build_task_certificate(
     limitations: list[str] = [
         "Certification means collected checks satisfied the frozen versioned policy, not formal proof of defect absence.",
     ]
-    if isolation_mode == IsolationMode.TRUSTED_LOCAL_SUBPROCESS:
+    if (
+        isolation_mode == IsolationMode.TRUSTED_LOCAL_SUBPROCESS
+        or assurance_level == "lower_assurance_trusted_local"
+    ):
         limitations.append(
-            "Executed in lower_assurance_trusted_local in-process pytest mode; use docker_vm_isolated or process_isolated_oracle for hostile candidates."
+            "Executed in lower_assurance_trusted_local in-process pytest mode; use docker_vm_isolated for hostile candidates."
+        )
+    elif isolation_mode == IsolationMode.PROCESS_ISOLATED_ORACLE:
+        limitations.append(
+            "Executed in process_isolated_oracle mode (separate OS process without container/network sandboxing); use docker_vm_isolated for untrusted code."
         )
     excluded = mutation_summary.get("excluded")
     excluded_dict = (

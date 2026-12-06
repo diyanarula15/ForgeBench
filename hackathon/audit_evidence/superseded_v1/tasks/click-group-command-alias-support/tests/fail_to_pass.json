@@ -1,0 +1,8 @@
+[
+  "tests/test_feature.py::test_alias_resolution",
+  "tests/test_feature.py::test_alias_list_commands_clean",
+  "tests/test_feature.py::test_alias_conflict_error",
+  "tests/test_feature.py::test_alias_self_reference_error",
+  "tests/test_feature.py::test_alias_to_info_dict",
+  "tests/test_feature.py::test_alias_primary_name_consistency"
+]

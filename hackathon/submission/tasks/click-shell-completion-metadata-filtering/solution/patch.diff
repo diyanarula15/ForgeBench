@@ -1,0 +1,36 @@
+diff --git a/src/click/shell_completion.py b/src/click/shell_completion.py
+--- a/src/click/shell_completion.py
++++ b/src/click/shell_completion.py
+@@ -351,7 +351,7 @@
+         raise NotImplementedError
+ 
+     def get_completions(
+-        self, args: list[str], incomplete: str
++        self, args: list[str], incomplete: str, filter_metadata: dict[str, t.Any] | None = None
+     ) -> list[CompletionItem[str]]:
+         """Determine the context and last complete command or parameter
+         from the complete args. Call that object's ``shell_complete``
+@@ -359,10 +359,22 @@
+ 
+         :param args: List of complete args before the incomplete value.
+         :param incomplete: Value being completed. May be empty.
++        :param filter_metadata: Dictionary of metadata to filter completions.
+         """
+         ctx = _resolve_context(self.cli, self.ctx_args, self.prog_name, args)
+         obj, incomplete = _resolve_incomplete(ctx, args, incomplete)
+-        return obj.shell_complete(ctx, incomplete)
++        completions = obj.shell_complete(ctx, incomplete)
++
++        if filter_metadata is None:
++            return completions
++
++        filtered = []
++
++        for item in completions:
++            if all(getattr(item, k) == v for k, v in filter_metadata.items()):
++                filtered.append(item)
++
++        return filtered
+ 
+     def format_completion(self, item: CompletionItem[str]) -> str:
+         """Format a completion item into the form recognized by the

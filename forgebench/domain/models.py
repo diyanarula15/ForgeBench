@@ -69,13 +69,20 @@ ALLOWED_TASK_TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
     TaskState.CONTRACT_FROZEN: frozenset(
         {
             TaskState.ARTIFACTS_GENERATED,
+            TaskState.REJECTED,
             TaskState.QUARANTINED,
             TaskState.CANCELLED,
             TaskState.INFRA_ERROR,
         }
     ),
     TaskState.ARTIFACTS_GENERATED: frozenset(
-        {TaskState.VALIDATING, TaskState.QUARANTINED, TaskState.CANCELLED, TaskState.INFRA_ERROR}
+        {
+            TaskState.VALIDATING,
+            TaskState.REJECTED,
+            TaskState.QUARANTINED,
+            TaskState.CANCELLED,
+            TaskState.INFRA_ERROR,
+        }
     ),
     TaskState.VALIDATING: frozenset(
         {
@@ -526,6 +533,9 @@ class CandidateEvaluation(BaseModel):
     rankable: bool
     composite_score: float | None
     applicability_mask: dict[str, str]
+    visible_passed: bool | None = None
+    holdout_passed: bool | None = None
+    visible_only_pass: bool = False
     visible_execution_hash: str | None = None
     holdout_execution_hash: str | None = None
     regression_execution_hash: str | None = None

@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from collections.abc import Callable
@@ -25,6 +26,7 @@ from forgebench.quality.diff import apply_patch_safely, normalize_relative_path
 from runner.protocol import ExecutionRequest, ResourceLimits, check_docker_daemon
 
 ALLOWED_PYTHON_MODULES = frozenset({"pytest", "coverage"})
+_DOCKER_SEMAPHORE = threading.Semaphore(2)
 
 
 def _validate_test_argv(argv: list[str]) -> None:
@@ -61,6 +63,8 @@ def _sanitized_env(work_dir: Path, *, seed: int, src_roots: list[str]) -> dict[s
         "HOME": str(work_dir),
         "TMPDIR": str(work_dir / ".tmp"),
         "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        "TERM": "xterm",
         "PYTHONHASHSEED": str(seed),
         "PYTHONPATH": os.pathsep.join(pythonpath_entries),
         "LC_ALL": "C.UTF-8",
@@ -295,10 +299,13 @@ class RestrictedRunner:
         return True, "local_subprocess_ready"
 
     def execute(self, request: ExecutionRequest) -> ExecutionReport:
-        if (
-            request.isolation_mode == IsolationMode.PROCESS_ISOLATED_ORACLE
-            and request.external_oracle_script
-        ):
+        if request.isolation_mode == IsolationMode.PROCESS_ISOLATED_ORACLE:
+            if not request.external_oracle_script:
+                raise ForgeBenchError(
+                    ErrorCode.INVALID_INPUT,
+                    "process_isolated_oracle requires external_oracle_script; use docker_vm_isolated or trusted_local_subprocess for pytest execution",
+                    status_code=400,
+                )
             return self._execute_external_oracle(request)
 
         _validate_test_argv(request.test_argv)
@@ -417,8 +424,10 @@ class RestrictedRunner:
             exit_code = int(proc.returncode)
         except subprocess.TimeoutExpired:
             timed_out = True
-            with contextlib.suppress(ProcessLookupError):
+            with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
                 os.killpg(proc.pid, signal.SIGKILL)
+            with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                proc.kill()
             stdout_bytes, stderr_bytes = proc.communicate()
             exit_code = 124
 
@@ -453,7 +462,7 @@ class RestrictedRunner:
 
         return _build_execution_report(
             execution_id=execution_id,
-            isolation_mode=request.isolation_mode,
+            isolation_mode=IsolationMode.TRUSTED_LOCAL_SUBPROCESS,
             assurance_label="lower_assurance_trusted_local",
             exit_code=exit_code,
             timed_out=timed_out,
@@ -515,6 +524,10 @@ class RestrictedRunner:
             "-e",
             "PYTHONDONTWRITEBYTECODE=1",
             "-e",
+            "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1",
+            "-e",
+            "TERM=xterm",
+            "-e",
             f"PYTHONHASHSEED={request.seed}",
             request.docker_image,
             "python",
@@ -528,30 +541,32 @@ class RestrictedRunner:
             *pytest_tail,
         ]
 
-        started = time.monotonic()
-        timed_out = False
-        try:
-            proc = subprocess.run(
-                cmd,
-                capture_output=True,
-                timeout=request.limits.timeout_seconds,
-                check=False,
-            )
-            exit_code = int(proc.returncode)
-            stdout_bytes = proc.stdout
-            stderr_bytes = proc.stderr
-        except subprocess.TimeoutExpired as exc:
-            timed_out = True
-            exit_code = 124
-            stdout_bytes = exc.stdout if isinstance(exc.stdout, bytes) else b""
-            stderr_bytes = exc.stderr if isinstance(exc.stderr, bytes) else b""
-            # Explicitly remove the timed-out container inside the Docker daemon so no orphan remains.
-            subprocess.run(
-                ["docker", "rm", "-f", container_name],
-                capture_output=True,
-                timeout=15,
-                check=False,
-            )
+        with _DOCKER_SEMAPHORE:
+            started = time.monotonic()
+            timed_out = False
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    timeout=request.limits.timeout_seconds,
+                    check=False,
+                )
+                exit_code = int(proc.returncode)
+                stdout_bytes = proc.stdout
+                stderr_bytes = proc.stderr
+            except subprocess.TimeoutExpired as exc:
+                timed_out = True
+                exit_code = 124
+                stdout_bytes = exc.stdout if isinstance(exc.stdout, bytes) else b""
+                stderr_bytes = exc.stderr if isinstance(exc.stderr, bytes) else b""
+                # Explicitly remove the timed-out container without crashing if daemon is transiently busy.
+                with contextlib.suppress(subprocess.TimeoutExpired, OSError):
+                    subprocess.run(
+                        ["docker", "rm", "-f", container_name],
+                        capture_output=True,
+                        timeout=15,
+                        check=False,
+                    )
 
         duration = round(time.monotonic() - started, 4)
         outcomes = parse_junit_xml(report_dir / "junit.xml")

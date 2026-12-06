@@ -1,0 +1,18 @@
+{
+    "job_name": "2026-12-06__09-09-15",
+    "jobs_dir": "/Users/apple/Desktop/ForgeBench/hackathon/harbor_runs/click-shell-completion-metadata-filtering/nop",
+    "environment": {
+        "type": "docker",
+        "delete": false
+    },
+    "agents": [
+        {
+            "name": "nop"
+        }
+    ],
+    "tasks": [
+        {
+            "path": "/Users/apple/Desktop/ForgeBench/hackathon/tasks/click-shell-completion-metadata-filtering"
+        }
+    ]
+}

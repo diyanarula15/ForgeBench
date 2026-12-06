@@ -256,6 +256,20 @@ def evaluate_candidate_patch(
                 and q_report.composite_score is not None
             )
 
+            vis_ok = (
+                not vis_report.infra_error
+                and vis_report.exit_code == 0
+                and vis_report.failed_count == 0
+                and vis_report.error_count == 0
+                and vis_report.collected_count > 0
+            )
+            hold_ok = (
+                not hold_report.infra_error
+                and hold_report.exit_code == 0
+                and hold_report.failed_count == 0
+                and hold_report.error_count == 0
+                and hold_report.collected_count > 0
+            )
             evaluation = CandidateEvaluation(
                 id=eval_id,
                 task_id=task_id,
@@ -273,6 +287,9 @@ def evaluate_candidate_patch(
                 if func_status == FunctionalStatus.PASS
                 else None,
                 applicability_mask=q_report.applicability_mask,
+                visible_passed=vis_ok,
+                holdout_passed=hold_ok,
+                visible_only_pass=bool(vis_ok and not hold_ok),
                 visible_execution_hash=vis_hash,
                 holdout_execution_hash=hold_hash,
                 regression_execution_hash=reg_hash,
@@ -598,10 +615,20 @@ def replay_frozen_task(
     qa_code = artifacts.get_text(role_hashes["visible_tests"], scope=AccessScope.OPERATOR)
     holdout_code = artifacts.get_text(role_hashes["holdout_tests"], scope=AccessScope.OPERATOR)
     ref_a_patch = artifacts.get_text(role_hashes["reference_a_patch"], scope=AccessScope.OPERATOR)
-    ref_b_patch = artifacts.get_text(role_hashes["reference_b_patch"], scope=AccessScope.OPERATOR)
+    ref_b_patch = (
+        artifacts.get_text(role_hashes["reference_b_patch"], scope=AccessScope.OPERATOR)
+        if "reference_b_patch" in role_hashes
+        else None
+    )
 
     run_results: list[ReplayRunResult] = []
-    limits = ResourceLimits(timeout_seconds=min(60, policy.budgets.execution_timeout_seconds))
+    limits = ResourceLimits(
+        timeout_seconds=policy.budgets.execution_timeout_seconds,
+        memory_mb=policy.budgets.execution_memory_mb,
+        cpu_count=policy.budgets.execution_cpu_count,
+        pid_limit=policy.budgets.execution_pid_limit,
+        max_log_bytes=policy.budgets.max_log_bytes,
+    )
 
     with runner_client.checkout_snapshot(snapshot_hash) as snap_dir:
         work_base = Path(tempfile.mkdtemp(prefix="forgebench_replay_"))
@@ -624,7 +651,10 @@ def replay_frozen_task(
                 )
                 ref_outs: dict[str, dict[str, str]] = {}
                 total_dur = base_rep.duration_seconds
-                for rname, rpatch in (("reference_a", ref_a_patch), ("reference_b", ref_b_patch)):
+                replay_refs: list[tuple[str, str]] = [("reference_a", ref_a_patch)]
+                if ref_b_patch is not None:
+                    replay_refs.append(("reference_b", ref_b_patch))
+                for rname, rpatch in replay_refs:
                     r_rep = runner_client.runner.execute(
                         ExecutionRequest(
                             snapshot_dir=repo_base,

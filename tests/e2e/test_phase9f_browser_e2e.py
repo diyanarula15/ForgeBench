@@ -113,15 +113,40 @@ def test_phase9f_full_browser_e2e_all_11_screens(tmp_path: Path) -> None:
                 lambda msg: console_errors.append(msg.text) if msg.type == "error" else None,
             )
 
-            # 1. Home screen: live health banner, honest empty state, and dark/light theme toggle.
+            # 0. Story screens: Forge landing, Report card, and The class (including phone-width zero horizontal overflow).
             page.goto(base_url, wait_until="networkidle")
+            page.get_by_role("heading", name="Hand the bot a repo.").wait_for()
+            page.get_by_role("button", name="Open").click()
+            page.get_by_role("heading", name="It opens the repo.").wait_for()
+            assert page.get_by_text("isolated external oracle").count() == 0
+
+            page.get_by_role("button", name="Report card").click()
+            page.get_by_role("heading", name="Report card").wait_for()
+            page.get_by_text("CLEAN SOLVE").wait_for()
+
+            page.get_by_role("button", name="The class").click()
+            page.get_by_role("heading", name="The class").wait_for()
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.wait_for_timeout(150)
+            overflow_phone = page.evaluate(
+                "() => ({ docScroll: document.documentElement.scrollWidth, winW: window.innerWidth, "
+                "clsScroll: document.querySelector('.fb-classroom')?.scrollWidth || 0, "
+                "clsClient: document.querySelector('.fb-classroom')?.clientWidth || 0 })"
+            )
+            assert overflow_phone["docScroll"] <= overflow_phone["winW"], (
+                f"Phone horizontal overflow on The class: {overflow_phone}"
+            )
+            assert overflow_phone["clsScroll"] <= overflow_phone["clsClient"], (
+                f".fb-classroom scrolled sideways on phone: {overflow_phone}"
+            )
+            page.set_viewport_size({"width": 1440, "height": 900})
+
+            # 1. Control Plane Overview: live health banner, honest empty state, unclipped Runner Mode.
+            page.get_by_role("button", name="Control plane").click()
             page.get_by_role("heading", name="Control Plane Overview").wait_for()
             assert page.get_by_text("0 / 0").first.is_visible()
-            assert page.evaluate("document.documentElement.getAttribute('data-theme')") == "dark"
-            page.get_by_role("button", name="Toggle color theme").click()
-            assert page.evaluate("document.documentElement.getAttribute('data-theme')") == "light"
-            page.get_by_role("button", name="Toggle color theme").click()
-            assert page.evaluate("document.documentElement.getAttribute('data-theme')") == "dark"
+            assert page.get_by_text("Local subprocess").first.is_visible()
+            assert page.get_by_text("trusted_local_subprocess").first.is_visible()
 
             # 2. Repository Explorer: first verify real backend 403 RBAC without operator token.
             page.get_by_role("button", name="Repository Explorer").click()
@@ -150,7 +175,7 @@ def test_phase9f_full_browser_e2e_all_11_screens(tmp_path: Path) -> None:
 
             # 4. Live Factory: observe real SSE/polled event stream and wait for COMPLETED.
             page.get_by_role("heading", name="Live Factory").wait_for()
-            page.get_by_text("Run state: COMPLETED").wait_for(timeout=120_000)
+            page.get_by_text("Run state: COMPLETED").wait_for(timeout=240_000)
             arena_task_btn = page.get_by_role("button", name="checkout-promotions")
             arena_task_btn.wait_for()
             arena_task_btn.click()

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import shutil
 import sys
 import tempfile
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -34,6 +37,7 @@ from forgebench.evaluation.candidate import replay_frozen_task
 from forgebench.evaluation.mutation import (
     check_g08_strength,
     evaluate_mutants,
+    run_differential_reference_probe,
     summarize_mutation_records,
 )
 from forgebench.evaluation.runner_client import RunnerClient
@@ -45,6 +49,8 @@ from forgebench.evaluation.validator import (
     check_g05_regression,
     check_g06_fairness,
     check_g07_traceability,
+    find_defined_test_functions,
+    normalize_test_outcomes,
 )
 from forgebench.factory.contracts import (
     compile_problem_statement,
@@ -55,6 +61,7 @@ from forgebench.factory.diversity import (
     TaskFingerprint,
     check_g11_diversity,
     compute_task_fingerprint,
+    compute_vendi_score,
 )
 from forgebench.factory.opportunities import Opportunity, select_opportunities
 from forgebench.model_gateway import (
@@ -64,6 +71,7 @@ from forgebench.model_gateway import (
     ModelClient,
     ModelProvenance,
     PatchOutput,
+    SemanticMutantProposal,
     TestSuiteOutput,
 )
 from forgebench.persistence.artifacts import ArtifactStore
@@ -76,8 +84,9 @@ from forgebench.quality.diff import (
     parse_unified_diff,
     semantic_token_diff,
 )
+from forgebench.quality.reduction import minimize_reference_patch
 from forgebench.quality.scoring import QualityEvaluator, check_g09_quality
-from forgebench.repository.graph import RepositoryGraph
+from forgebench.repository.graph import RepositoryGraph, extract_symbol_scoped_source
 from runner.protocol import ExecutionRequest, ResourceLimits
 
 
@@ -101,6 +110,7 @@ class FactoryRunConfig(BaseModel):
     enable_holdout: bool = True
     enable_quality: bool = True
     enable_diversity: bool = True
+    concurrency: int = Field(default=1, ge=1, le=4)
 
 
 class TaskFactoryPipeline:
@@ -149,18 +159,11 @@ class TaskFactoryPipeline:
             max_cost_usd=config.max_cost_usd,
             max_calls=config.max_calls,
         )
-        opportunities = select_opportunities(
-            repo_graph,
-            count=config.count,
-            categories=config.categories or None,
-            seed=config.seed,
-            use_recorded_catalog=self.model_client.mode == "recorded",
-        )
-
         snapshot_hash = str(repo_record["snapshot_artifact_hash"])
         base_commit = str(repo_record["commit_sha"])
         policy_hash = policy.policy_hash()
         corpus_fps = self._load_existing_fingerprints(str(repo_record["id"]))
+        corpus_lock = threading.Lock()
 
         counts = {
             "attempted": 0,
@@ -173,19 +176,41 @@ class TaskFactoryPipeline:
         task_summaries: list[dict[str, object]] = []
 
         with self.runner_client.checkout_snapshot(snapshot_hash) as snap_dir:
-            for opp in opportunities:
-                if self._is_cancel_requested(run_id):
-                    counts["cancelled"] += 1
-                    self.events.append(
-                        run_id,
-                        stage="cancelled",
-                        status="cancelled",
-                        message=f"Run cancelled before processing {opp.opportunity_id}",
-                    )
-                    break
+            opportunities = select_opportunities(
+                repo_graph,
+                count=config.count,
+                categories=config.categories or None,
+                seed=config.seed,
+                use_recorded_catalog=self.model_client.mode == "recorded",
+                snapshot_dir=snap_dir,
+            )
 
-                counts["attempted"] += 1
-                summary = self._process_opportunity(
+            def _record_result(summary: dict[str, object]) -> None:
+                with corpus_lock:
+                    counts["attempted"] += 1
+                    task_summaries.append(summary)
+                    final_state = TaskState(str(summary["state"]))
+                    if final_state == TaskState.CERTIFIED:
+                        counts["certified"] += 1
+                        fp_data = summary.get("fingerprint")
+                        if isinstance(fp_data, dict):
+                            corpus_fps.append(TaskFingerprint.model_validate(fp_data))
+                    elif final_state == TaskState.REJECTED:
+                        counts["rejected"] += 1
+                    elif final_state == TaskState.QUARANTINED:
+                        counts["quarantined"] += 1
+                    elif final_state == TaskState.CANCELLED:
+                        counts["cancelled"] += 1
+                    else:
+                        counts["infra_error"] += 1
+                    self._update_run_counts(run_id, counts, budget)
+
+            def _run_one(opp: Opportunity) -> dict[str, object] | None:
+                if self._is_cancel_requested(run_id):
+                    return None
+                with corpus_lock:
+                    fps_snapshot = list(corpus_fps)
+                return self._process_opportunity(
                     run_id=run_id,
                     opp=opp,
                     config=config,
@@ -199,25 +224,30 @@ class TaskFactoryPipeline:
                     policy=policy,
                     policy_hash=policy_hash,
                     budget=budget,
-                    corpus_fps=corpus_fps,
+                    corpus_fps=fps_snapshot,
                 )
-                task_summaries.append(summary)
-                final_state = TaskState(str(summary["state"]))
-                if final_state == TaskState.CERTIFIED:
-                    counts["certified"] += 1
-                    fp_data = summary.get("fingerprint")
-                    if isinstance(fp_data, dict):
-                        corpus_fps.append(TaskFingerprint.model_validate(fp_data))
-                elif final_state == TaskState.REJECTED:
-                    counts["rejected"] += 1
-                elif final_state == TaskState.QUARANTINED:
-                    counts["quarantined"] += 1
-                elif final_state == TaskState.CANCELLED:
-                    counts["cancelled"] += 1
-                else:
-                    counts["infra_error"] += 1
 
-                self._update_run_counts(run_id, counts, budget)
+            if config.concurrency > 1 and len(opportunities) > 1:
+                with ThreadPoolExecutor(max_workers=config.concurrency) as pool:
+                    for summary in pool.map(_run_one, opportunities):
+                        if summary is None:
+                            counts["cancelled"] += 1
+                            continue
+                        _record_result(summary)
+            else:
+                for opp in opportunities:
+                    if self._is_cancel_requested(run_id):
+                        counts["cancelled"] += 1
+                        self.events.append(
+                            run_id,
+                            stage="cancelled",
+                            status="cancelled",
+                            message=f"Run cancelled before processing {opp.opportunity_id}",
+                        )
+                        break
+                    summary = _run_one(opp)
+                    if summary is not None:
+                        _record_result(summary)
 
         final_run_state = (
             RunState.CANCELLED if self._is_cancel_requested(run_id) else RunState.COMPLETED
@@ -238,10 +268,12 @@ class TaskFactoryPipeline:
                 "used_calls": budget.used_calls,
             },
         )
+        vendi_diversity = compute_vendi_score(corpus_fps)
         return {
             "run_id": run_id,
             "state": final_run_state.value,
             "counts": counts,
+            "vendi_diversity": vendi_diversity,
             "budget_usage": budget.model_dump(mode="json"),
             "tasks": task_summaries,
             "completed_at": now,
@@ -264,9 +296,12 @@ class TaskFactoryPipeline:
         policy_hash: str,
         budget: ModelBudget,
         corpus_fps: list[TaskFingerprint],
+        existing_task_id: str | None = None,
+        task_version: int = 1,
+        reused_artifacts: dict[str, object] | None = None,
     ) -> dict[str, object]:
-        task_id = str(uuid.uuid4())
-        task_version = 1
+        task_id = existing_task_id or str(uuid.uuid4())
+        reused = reused_artifacts or {}
         repo_id = str(repo_record["id"])
         provenance_log: list[ModelProvenance] = []
         role_hashes: dict[str, str] = {}
@@ -281,9 +316,13 @@ class TaskFactoryPipeline:
             metadata={"task_id": task_id, "category": opp.category.value},
         )
 
-        # Stage 1: Architect proposes contract from evidence graph and target source files.
+        # Stage 1: Architect proposes contract from evidence graph and verbatim symbol-scoped source files.
         target_sources = {
-            rel: (snapshot_dir / rel).read_text(encoding="utf-8", errors="replace")[:12000]
+            rel: extract_symbol_scoped_source(
+                (snapshot_dir / rel).read_text(encoding="utf-8", errors="replace"),
+                opp.target_symbols,
+                max_chars=28000,
+            )
             for rel in opp.target_paths
             if (snapshot_dir / rel).is_file()
         }
@@ -292,43 +331,80 @@ class TaskFactoryPipeline:
             for sym in repo_graph.symbols
             if sym.kind in {"function", "method", "class"} and not sym.is_test and sym.is_public
         ][:80]
+        test_mod_paths = sorted(
+            {
+                sym.path
+                for sym in repo_graph.symbols
+                if sym.kind == "module"
+                and sym.is_test
+                and (
+                    Path(sym.path).name.startswith("test_")
+                    or Path(sym.path).name.endswith("_test.py")
+                )
+            }
+        )
         existing_test_examples = {
             rel: (snapshot_dir / rel).read_text(encoding="utf-8", errors="replace")[:4000]
-            for rel in sorted(
-                f for f in repo_graph.files if f.startswith("tests/") and f.endswith(".py")
-            )[:2]
+            for rel in test_mod_paths[:2]
             if (snapshot_dir / rel).is_file()
         }
+        arch_ctx: dict[str, object] = {
+            "opportunity_id": opp.opportunity_id,
+            "opportunity": opp.model_dump(mode="json"),
+            "graph_summary": {
+                "files": repo_graph.files[:40],
+                "public_symbols": public_symbols,
+                "graph_hash": repo_graph.graph_hash,
+            },
+            "target_sources": target_sources,
+            "conventions": repo_graph.conventions.model_dump(mode="json"),
+            "base_commit": base_commit,
+            "policy_hash": policy_hash,
+            "snapshot_dir": snapshot_dir,
+        }
         try:
-            arch_res = self.model_client.generate(
-                role="architect",
-                schema=TaskContract,
-                allowed_context={
-                    "opportunity_id": opp.opportunity_id,
-                    "opportunity": opp.model_dump(mode="json"),
-                    "graph_summary": {
-                        "files": repo_graph.files[:40],
-                        "public_symbols": public_symbols,
-                        "graph_hash": repo_graph.graph_hash,
-                    },
-                    "target_sources": target_sources,
-                    "conventions": repo_graph.conventions.model_dump(mode="json"),
-                    "base_commit": base_commit,
-                    "policy_hash": policy_hash,
-                    "snapshot_dir": snapshot_dir,
-                },
-                budget=budget,
-                request_id=f"{task_id}:architect",
-                seed=config.seed,
-            )
-            provenance_log.append(arch_res.provenance)
-            contract = arch_res.output
+            reused_contract = reused.get("contract")
+            if isinstance(reused_contract, TaskContract):
+                contract: TaskContract = reused_contract
+            else:
+                arch_res = self.model_client.generate(
+                    role="architect",
+                    schema=TaskContract,
+                    allowed_context=dict(arch_ctx),
+                    budget=budget,
+                    request_id=f"{task_id}:v{task_version}:architect",
+                    seed=config.seed,
+                )
+                provenance_log.append(arch_res.provenance)
+                contract = arch_res.output
+                # Before freezing, allow 1 bounded repair retry in live mode if evidence strings fail graph validation.
+                if self.model_client.mode == "live":
+                    pre_val = validate_contract_against_graph(contract, repo_graph)
+                    if not pre_val.valid:
+                        retry_ctx = dict(arch_ctx)
+                        retry_ctx["validation_errors"] = pre_val.errors
+                        arch_retry = self.model_client.generate(
+                            role="architect",
+                            schema=TaskContract,
+                            allowed_context=retry_ctx,
+                            budget=budget,
+                            request_id=f"{task_id}:v{task_version}:architect_repair",
+                            seed=config.seed + 7,
+                        )
+                        provenance_log.append(arch_retry.provenance)
+                        contract = arch_retry.output
         except ForgeBenchError as exc:
-            term = (
-                TaskState.QUARANTINED
-                if exc.code == ErrorCode.BUDGET_EXHAUSTED
-                else TaskState.INFRA_ERROR
-            )
+            if exc.code == ErrorCode.BUDGET_EXHAUSTED:
+                term = TaskState.QUARANTINED
+            elif exc.code in {
+                ErrorCode.MODEL_SCHEMA_INVALID,
+                ErrorCode.UNSAFE_PATCH,
+                ErrorCode.UNSAFE_PATH,
+                ErrorCode.INVALID_INPUT,
+            }:
+                term = TaskState.REJECTED
+            else:
+                term = TaskState.INFRA_ERROR
             self._insert_task_row(
                 task_id=task_id,
                 task_version=task_version,
@@ -452,107 +528,183 @@ class TaskFactoryPipeline:
             task_id, task_version, current_state, TaskState.CONTRACT_FROZEN
         )
 
-        # Stage 2: Independent role-separated artifact generation (Ref A, Ref B, QA, Holdout QA).
+        # Stage 2: Independent role-separated artifact generation (Ref A, Ref B, optional live Ref C, QA, Holdout QA).
         try:
+            contract_target_syms = list(
+                {
+                    *opp.target_symbols,
+                    *(ev for req in contract.requirements for ev in req.evidence),
+                }
+            )
             allowed_sources = {
-                p: (snapshot_dir / p).read_text(encoding="utf-8", errors="replace")
+                p: extract_symbol_scoped_source(
+                    (snapshot_dir / p).read_text(encoding="utf-8", errors="replace"),
+                    contract_target_syms,
+                    max_chars=45000,
+                )
                 for p in contract.allowed_paths
                 if (snapshot_dir / p).is_file()
             }
-            ref_a_res = self.model_client.generate(
-                role="reference_a",
-                schema=PatchOutput,
-                allowed_context={
-                    "opportunity_id": opp.opportunity_id,
-                    "contract": contract.model_dump(mode="json"),
-                    "statement": statement_text,
-                    "allowed_sources": allowed_sources,
-                    "base_commit": base_commit,
-                    "policy_hash": policy_hash,
-                    "snapshot_dir": snapshot_dir,
-                },
-                budget=budget,
-                request_id=f"{task_id}:ref_a",
-                seed=config.seed,
-            )
-            provenance_log.append(ref_a_res.provenance)
-            ref_a_patch = ref_a_res.output.patch_text
+            allowed_set = set(contract.allowed_paths)
+            target_signatures = [
+                f"{sym.path}:{sym.qualified_name} -> {sym.signature}"
+                for sym in repo_graph.symbols
+                if sym.path in allowed_set
+                and sym.kind in {"function", "method", "class"}
+                and not sym.is_test
+                and sym.is_public
+            ][:40]
+            ref_ctx_base: dict[str, object] = {
+                "opportunity_id": opp.opportunity_id,
+                "contract": contract.model_dump(mode="json"),
+                "statement": statement_text,
+                "allowed_sources": allowed_sources,
+                "base_commit": base_commit,
+                "policy_hash": policy_hash,
+                "snapshot_dir": snapshot_dir,
+            }
+            if (
+                isinstance(reused.get("reference_a_patch"), str)
+                and str(reused["reference_a_patch"]).strip()
+            ):
+                ref_a_patch = str(reused["reference_a_patch"])
+            else:
+                ref_a_res = self.model_client.generate(
+                    role="reference_a",
+                    schema=PatchOutput,
+                    allowed_context=dict(ref_ctx_base),
+                    budget=budget,
+                    request_id=f"{task_id}:v{task_version}:ref_a",
+                    seed=config.seed,
+                    temperature=0.0,
+                )
+                provenance_log.append(ref_a_res.provenance)
+                ref_a_patch = ref_a_res.output.patch_text
 
             ref_b_patch: str | None = None
+            ref_c_patch: str | None = None
             if config.enable_reference_b:
-                ref_b_res = self.model_client.generate(
-                    role="reference_b",
-                    schema=PatchOutput,
+                if (
+                    isinstance(reused.get("reference_b_patch"), str)
+                    and str(reused["reference_b_patch"]).strip()
+                ):
+                    ref_b_patch = str(reused["reference_b_patch"])
+                else:
+                    ref_b_res = self.model_client.generate(
+                        role="reference_b",
+                        schema=PatchOutput,
+                        allowed_context=dict(ref_ctx_base),
+                        budget=budget,
+                        request_id=f"{task_id}:v{task_version}:ref_b",
+                        seed=config.seed + 101,
+                        temperature=0.35 if self.model_client.mode == "live" else 0.0,
+                    )
+                    provenance_log.append(ref_b_res.provenance)
+                    ref_b_patch = ref_b_res.output.patch_text
+
+                # In live mode, generate a 3rd temperature-varied reference for CodeT agreement voting.
+                if self.model_client.mode == "live" and not reused.get("reference_b_patch"):
+                    try:
+                        ref_c_res = self.model_client.generate(
+                            role="reference_c",
+                            schema=PatchOutput,
+                            allowed_context=dict(ref_ctx_base),
+                            budget=budget,
+                            request_id=f"{task_id}:v{task_version}:ref_c",
+                            seed=config.seed + 157,
+                            temperature=0.65,
+                        )
+                        provenance_log.append(ref_c_res.provenance)
+                        ref_c_patch = ref_c_res.output.patch_text
+                    except ForgeBenchError as ref_c_err:
+                        if ref_c_err.code == ErrorCode.BUDGET_EXHAUSTED:
+                            raise
+                        ref_c_patch = None
+
+            reused_tm = reused.get("trace_matrix")
+            if (
+                isinstance(reused.get("qa_test_path"), str)
+                and isinstance(reused.get("qa_test_code"), str)
+                and isinstance(reused_tm, dict)
+            ):
+                qa_test_path = str(reused["qa_test_path"])
+                qa_test_code = str(reused["qa_test_code"])
+                trace_matrix = {
+                    str(k): [str(x) for x in v] for k, v in reused_tm.items() if isinstance(v, list)
+                }
+            else:
+                qa_res = self.model_client.generate(
+                    role="qa_author",
+                    schema=TestSuiteOutput,
                     allowed_context={
                         "opportunity_id": opp.opportunity_id,
                         "contract": contract.model_dump(mode="json"),
                         "statement": statement_text,
-                        "allowed_sources": allowed_sources,
+                        "test_conventions": repo_graph.conventions.model_dump(mode="json"),
+                        "existing_test_examples": existing_test_examples,
+                        "target_signatures": target_signatures,
                         "base_commit": base_commit,
                         "policy_hash": policy_hash,
                         "snapshot_dir": snapshot_dir,
                     },
                     budget=budget,
-                    request_id=f"{task_id}:ref_b",
-                    seed=config.seed + 101,
+                    request_id=f"{task_id}:v{task_version}:qa_v0",
+                    seed=config.seed + 202,
                 )
-                provenance_log.append(ref_b_res.provenance)
-                ref_b_patch = ref_b_res.output.patch_text
+                provenance_log.append(qa_res.provenance)
+                qa_test_path = qa_res.output.test_path
+                qa_test_code = qa_res.output.test_code
+                trace_matrix = qa_res.output.trace_matrix
 
-            qa_res = self.model_client.generate(
-                role="qa_author",
-                schema=TestSuiteOutput,
-                allowed_context={
-                    "opportunity_id": opp.opportunity_id,
-                    "contract": contract.model_dump(mode="json"),
-                    "statement": statement_text,
-                    "test_conventions": repo_graph.conventions.model_dump(mode="json"),
-                    "existing_test_examples": existing_test_examples,
-                    "base_commit": base_commit,
-                    "policy_hash": policy_hash,
-                    "snapshot_dir": snapshot_dir,
-                },
-                budget=budget,
-                request_id=f"{task_id}:qa_v0",
-                seed=config.seed + 202,
-            )
-            provenance_log.append(qa_res.provenance)
-            qa_test_path = qa_res.output.test_path
-            qa_test_code = qa_res.output.test_code
-            trace_matrix = qa_res.output.trace_matrix
-
-            holdout_res = self.model_client.generate(
-                role="holdout_qa",
-                schema=TestSuiteOutput,
-                allowed_context={
-                    "opportunity_id": opp.opportunity_id,
-                    "contract": contract.model_dump(mode="json"),
-                    "statement": statement_text,
-                    "existing_test_examples": existing_test_examples,
-                    "base_commit": base_commit,
-                    "policy_hash": policy_hash,
-                    "snapshot_dir": snapshot_dir,
-                },
-                budget=budget,
-                request_id=f"{task_id}:holdout",
-                seed=config.seed + 303,
-            )
-            provenance_log.append(holdout_res.provenance)
-            holdout_test_path = holdout_res.output.test_path
-            holdout_test_code = holdout_res.output.test_code
+            if isinstance(reused.get("holdout_test_path"), str) and isinstance(
+                reused.get("holdout_test_code"), str
+            ):
+                holdout_test_path = str(reused["holdout_test_path"])
+                holdout_test_code = str(reused["holdout_test_code"])
+            else:
+                holdout_res = self.model_client.generate(
+                    role="holdout_qa",
+                    schema=TestSuiteOutput,
+                    allowed_context={
+                        "opportunity_id": opp.opportunity_id,
+                        "contract": contract.model_dump(mode="json"),
+                        "statement": statement_text,
+                        "existing_test_examples": existing_test_examples,
+                        "target_signatures": target_signatures,
+                        "base_commit": base_commit,
+                        "policy_hash": policy_hash,
+                        "snapshot_dir": snapshot_dir,
+                    },
+                    budget=budget,
+                    request_id=f"{task_id}:v{task_version}:holdout",
+                    seed=config.seed + 303,
+                )
+                provenance_log.append(holdout_res.provenance)
+                holdout_test_path = holdout_res.output.test_path
+                holdout_test_code = holdout_res.output.test_code
 
         except ForgeBenchError as exc:
-            term = (
-                TaskState.QUARANTINED
-                if exc.code == ErrorCode.BUDGET_EXHAUSTED
-                else TaskState.INFRA_ERROR
-            )
+            if exc.code == ErrorCode.BUDGET_EXHAUSTED:
+                term = TaskState.QUARANTINED
+            elif exc.code in {
+                ErrorCode.MODEL_SCHEMA_INVALID,
+                ErrorCode.UNSAFE_PATCH,
+                ErrorCode.UNSAFE_PATH,
+                ErrorCode.INVALID_INPUT,
+            }:
+                term = TaskState.REJECTED
+            else:
+                term = TaskState.INFRA_ERROR
             current_state = self._transition_db(
                 task_id,
                 task_version,
                 current_state,
                 term,
-                summary={"error_code": exc.code.value, "reason": exc.message},
+                summary={
+                    "opportunity_id": opp.opportunity_id,
+                    "error_code": exc.code.value,
+                    "reason": exc.message,
+                },
             )
             return {
                 "task_id": task_id,
@@ -608,34 +760,15 @@ class TaskFactoryPipeline:
                 apply_patch_safely(repo_base, contract.mutated_base_patch, allow_test_edits=False)
 
             limits = ResourceLimits(
-                timeout_seconds=min(60, policy.budgets.execution_timeout_seconds),
+                timeout_seconds=policy.budgets.execution_timeout_seconds,
                 memory_mb=policy.budgets.execution_memory_mb,
                 cpu_count=policy.budgets.execution_cpu_count,
                 pid_limit=policy.budgets.execution_pid_limit,
                 max_log_bytes=policy.budgets.max_log_bytes,
             )
 
-            # Adversary proposes semantic defect mutants against Reference A + visible tests.
-            semantic_proposals = []
-            if config.enable_mutation:
-                adv_res = self.model_client.generate(
-                    role="adversary",
-                    schema=AdversaryOutput,
-                    allowed_context={
-                        "opportunity_id": opp.opportunity_id,
-                        "contract": contract.model_dump(mode="json"),
-                        "reference_a_patch": ref_a_patch,
-                        "qa_test_code": qa_test_code,
-                        "base_commit": base_commit,
-                        "policy_hash": policy_hash,
-                        "snapshot_dir": snapshot_dir,
-                    },
-                    budget=budget,
-                    request_id=f"{task_id}:adversary",
-                    seed=config.seed + 404,
-                )
-                provenance_log.append(adv_res.provenance)
-                semantic_proposals = adv_res.output.mutants
+            semantic_proposals: list[SemanticMutantProposal] = []
+            adversary_generated = False
 
             repair_round = 0
             max_repairs = policy.budgets.repair_rounds_per_task
@@ -700,17 +833,50 @@ class TaskFactoryPipeline:
                     visibility=ArtifactVisibility.PUBLIC,
                 )
                 g03 = check_g03_necessity(base_new_rep, base_new_hash, contract)
+                if (
+                    self.model_client.mode == "live"
+                    and repair_round == 0
+                    and g03.status == GateStatus.FAIL
+                    and base_new_rep.exit_code == 0
+                    and base_new_rep.collected_count > 0
+                ):
+                    current_state = self._transition_db(
+                        task_id,
+                        task_version,
+                        current_state,
+                        TaskState.REJECTED,
+                        summary={
+                            "opportunity_id": opp.opportunity_id,
+                            "reason": "g03_base_already_passes_visible_suite",
+                            "gates": [
+                                g01.model_dump(mode="json"),
+                                g02.model_dump(mode="json"),
+                                g03.model_dump(mode="json"),
+                            ],
+                            "qa_test_path": qa_test_path,
+                            "holdout_test_path": holdout_test_path,
+                        },
+                    )
+                    return {
+                        "task_id": task_id,
+                        "version": task_version,
+                        "family_id": contract.family_id,
+                        "state": current_state.value,
+                        "reason": g03.summary,
+                    }
 
-                # G04 & G05: Run Reference A (and Reference B if enabled) on visible, holdout, and baseline regression.
-                active_refs: dict[str, str] = {"reference_a": ref_a_patch}
+                # G04 & G05: Run all generated references on visible, holdout, and baseline regression.
+                candidate_refs: dict[str, str] = {"reference_a": ref_a_patch}
                 if ref_b_patch is not None:
-                    active_refs["reference_b"] = ref_b_patch
+                    candidate_refs["reference_b"] = ref_b_patch
+                if ref_c_patch is not None:
+                    candidate_refs["reference_c"] = ref_c_patch
 
-                ref_results: dict[str, dict[str, tuple[ExecutionReport, str]]] = {}
-                ref_reg_results: dict[str, tuple[ExecutionReport, str]] = {}
-                holdout_failed = False
+                all_ref_results: dict[str, dict[str, tuple[ExecutionReport, str]]] = {}
+                all_ref_reg_results: dict[str, tuple[ExecutionReport, str]] = {}
+                dropped_noisy_holdout_tests: list[str] = []
 
-                for rname, rpatch in active_refs.items():
+                for rname, rpatch in candidate_refs.items():
                     rpatch_hash = sha256_bytes(rpatch.encode("utf-8"))
                     vis_rep, vhash = self.runner_client.run_and_record(
                         ExecutionRequest(
@@ -769,8 +935,197 @@ class TaskFactoryPipeline:
                         task_version=task_version,
                         visibility=ArtifactVisibility.OPERATOR,
                     )
-                    ref_results[rname] = {"visible": (vis_rep, vhash), "holdout": (hold_rep, hhash)}
-                    ref_reg_results[rname] = (reg_rep, reghash)
+                    all_ref_results[rname] = {
+                        "visible": (vis_rep, vhash),
+                        "holdout": (hold_rep, hhash),
+                    }
+                    all_ref_reg_results[rname] = (reg_rep, reghash)
+
+                # CodeT dual-agreement voting in live mode: select largest distinct agreeing cluster of >=2 refs;
+                # prune holdout tests that fail on 0% of agreeing refs if >=2 valid holdout tests remain with 0 disagreements.
+                voting_info: dict[str, object] = {}
+                if (
+                    self.model_client.mode == "live"
+                    and config.enable_holdout
+                    and len(candidate_refs) >= 2
+                ):
+                    selected_names, pruned_holdout, dropped_tests, voting_info = (
+                        _resolve_live_agreement_voting(
+                            candidate_refs=candidate_refs,
+                            ref_results=all_ref_results,
+                            ref_reg_results=all_ref_reg_results,
+                            holdout_test_code=holdout_test_code,
+                            qa_test_code=qa_test_code,
+                            contract=contract,
+                            baseline_test_ids=env_spec.baseline_test_ids,
+                            trace_matrix=trace_matrix,
+                        )
+                    )
+                    dropped_vis = voting_info.get("dropped_noisy_visible_tests")
+                    if selected_names and isinstance(dropped_vis, list) and dropped_vis:
+                        pruned_vis = _prune_holdout_test_functions(
+                            qa_test_code, {str(fn) for fn in dropped_vis}
+                        )
+                        if pruned_vis is not None:
+                            qa_test_code = pruned_vis
+                            kept_vis_funcs = find_defined_test_functions(qa_test_code)
+                            trace_matrix = {
+                                rid: [fn for fn in fns if fn in kept_vis_funcs]
+                                for rid, fns in trace_matrix.items()
+                            }
+                            vis_meta = self.artifacts.put_text(
+                                qa_test_code,
+                                artifact_type="visible_tests",
+                                visibility=ArtifactVisibility.PUBLIC,
+                                media_type="text/x-python",
+                            )
+                            role_hashes["visible_tests"] = vis_meta.sha256
+                            self._link_task_artifact(
+                                task_id,
+                                task_version,
+                                "visible_tests",
+                                vis_meta.sha256,
+                                {
+                                    "path": qa_test_path,
+                                    "round": repair_round,
+                                    "dropped_noisy_tests": dropped_vis,
+                                },
+                            )
+                            base_new_rep, base_new_hash = self.runner_client.run_and_record(
+                                ExecutionRequest(
+                                    snapshot_dir=repo_base,
+                                    test_argv=[sys.executable, "-m", "pytest", qa_test_path],
+                                    extra_files={qa_test_path: qa_test_code},
+                                    limits=limits,
+                                    isolation_mode=env_spec.isolation_mode,
+                                    env_id=env_spec.id,
+                                    suite_hash=vis_meta.sha256,
+                                    seed=config.seed,
+                                ),
+                                role="base_on_consensus_suite",
+                                task_id=task_id,
+                                task_version=task_version,
+                                visibility=ArtifactVisibility.PUBLIC,
+                            )
+                            g03 = check_g03_necessity(base_new_rep, base_new_hash, contract)
+                            for sel_name in selected_names:
+                                spatch = candidate_refs[sel_name]
+                                shash = sha256_bytes(spatch.encode("utf-8"))
+                                vrep2, vh2 = self.runner_client.run_and_record(
+                                    ExecutionRequest(
+                                        snapshot_dir=repo_base,
+                                        test_argv=[sys.executable, "-m", "pytest", qa_test_path],
+                                        patch_text=spatch,
+                                        extra_files={qa_test_path: qa_test_code},
+                                        allowed_patch_paths=contract.allowed_paths,
+                                        collect_branch_coverage=True,
+                                        changed_paths=contract.allowed_paths,
+                                        limits=limits,
+                                        isolation_mode=env_spec.isolation_mode,
+                                        env_id=env_spec.id,
+                                        patch_hash=shash,
+                                        suite_hash=vis_meta.sha256,
+                                        seed=config.seed,
+                                    ),
+                                    role=f"{sel_name}_visible_consensus",
+                                    task_id=task_id,
+                                    task_version=task_version,
+                                    visibility=ArtifactVisibility.OPERATOR,
+                                )
+                                all_ref_results[sel_name]["visible"] = (vrep2, vh2)
+                    if selected_names and pruned_holdout is not None and dropped_tests:
+                        dropped_noisy_holdout_tests = dropped_tests
+                        holdout_test_code = pruned_holdout
+                        holdout_meta = self.artifacts.put_text(
+                            holdout_test_code,
+                            artifact_type="holdout_tests",
+                            visibility=ArtifactVisibility.PRIVATE_HOLDOUT,
+                            media_type="text/x-python",
+                        )
+                        role_hashes["holdout_tests"] = holdout_meta.sha256
+                        self._link_task_artifact(
+                            task_id,
+                            task_version,
+                            "holdout_tests",
+                            holdout_meta.sha256,
+                            {"path": holdout_test_path, "dropped_noisy_tests": dropped_tests},
+                        )
+                        # Re-run selected references on the consensus holdout suite so reports reflect exact frozen suite.
+                        for sel_name in selected_names:
+                            spatch = candidate_refs[sel_name]
+                            shash = sha256_bytes(spatch.encode("utf-8"))
+                            hrep2, hh2 = self.runner_client.run_and_record(
+                                ExecutionRequest(
+                                    snapshot_dir=repo_base,
+                                    test_argv=[sys.executable, "-m", "pytest", holdout_test_path],
+                                    patch_text=spatch,
+                                    extra_files={holdout_test_path: holdout_test_code},
+                                    allowed_patch_paths=contract.allowed_paths,
+                                    limits=limits,
+                                    isolation_mode=env_spec.isolation_mode,
+                                    env_id=env_spec.id,
+                                    patch_hash=shash,
+                                    suite_hash=holdout_meta.sha256,
+                                    seed=config.seed,
+                                ),
+                                role=f"{sel_name}_holdout_consensus",
+                                task_id=task_id,
+                                task_version=task_version,
+                                visibility=ArtifactVisibility.PRIVATE_HOLDOUT,
+                            )
+                            all_ref_results[sel_name]["holdout"] = (hrep2, hh2)
+                    if len(selected_names) >= 2:
+                        ref_a_patch = candidate_refs[selected_names[0]]
+                        ref_b_patch = candidate_refs[selected_names[1]]
+                        active_refs = {"reference_a": ref_a_patch, "reference_b": ref_b_patch}
+                        ref_results = {
+                            "reference_a": all_ref_results[selected_names[0]],
+                            "reference_b": all_ref_results[selected_names[1]],
+                        }
+                        ref_reg_results = {
+                            "reference_a": all_ref_reg_results[selected_names[0]],
+                            "reference_b": all_ref_reg_results[selected_names[1]],
+                        }
+                        # Refresh stored ref A/B artifacts if reference_c won agreement voting.
+                        if selected_names[:2] != ["reference_a", "reference_b"]:
+                            ra_m = self.artifacts.put_text(
+                                ref_a_patch,
+                                artifact_type="reference_a_patch",
+                                visibility=ArtifactVisibility.OPERATOR,
+                                media_type="text/x-diff",
+                            )
+                            rb_m = self.artifacts.put_text(
+                                ref_b_patch,
+                                artifact_type="reference_b_patch",
+                                visibility=ArtifactVisibility.OPERATOR,
+                                media_type="text/x-diff",
+                            )
+                            role_hashes["reference_a_patch"] = ra_m.sha256
+                            role_hashes["reference_b_patch"] = rb_m.sha256
+                            self._link_task_artifact(
+                                task_id, task_version, "reference_a_patch", ra_m.sha256
+                            )
+                            self._link_task_artifact(
+                                task_id, task_version, "reference_b_patch", rb_m.sha256
+                            )
+                    else:
+                        active_refs = {
+                            k: candidate_refs[k]
+                            for k in ("reference_a", "reference_b")
+                            if k in candidate_refs
+                        }
+                        ref_results = {k: all_ref_results[k] for k in active_refs}
+                        ref_reg_results = {k: all_ref_reg_results[k] for k in active_refs}
+                else:
+                    active_refs = {"reference_a": ref_a_patch}
+                    if ref_b_patch is not None:
+                        active_refs["reference_b"] = ref_b_patch
+                    ref_results = {k: all_ref_results[k] for k in active_refs}
+                    ref_reg_results = {k: all_ref_reg_results[k] for k in active_refs}
+
+                holdout_failed = False
+                for rname in active_refs:
+                    hold_rep, _ = ref_results[rname]["holdout"]
                     if config.enable_holdout and (
                         hold_rep.exit_code != 0
                         or hold_rep.failed_count > 0
@@ -778,7 +1133,7 @@ class TaskFactoryPipeline:
                     ):
                         holdout_failed = True
 
-                # T13: If frozen holdout fails, QUARANTINE immediately (never repair against holdout!).
+                # T13: If frozen holdout fails (or references disagree in voting), QUARANTINE immediately (no holdout-driven repair!).
                 if holdout_failed:
                     g04_fail = check_g04_solvability(ref_results, policy)
                     current_state = self._transition_db(
@@ -789,6 +1144,7 @@ class TaskFactoryPipeline:
                         summary={
                             "opportunity_id": opp.opportunity_id,
                             "reason": "holdout_failed_quarantined",
+                            "agreement_voting": voting_info,
                             "gates": [
                                 g01.model_dump(mode="json"),
                                 g02.model_dump(mode="json"),
@@ -803,7 +1159,7 @@ class TaskFactoryPipeline:
                         run_id,
                         stage="holdout",
                         status="quarantined",
-                        message=f"Quarantined {contract.family_id}: frozen holdout failed (no holdout-driven repair permitted)",
+                        message=f"Quarantined {contract.family_id}: frozen holdout failed or references disagreed",
                         metadata={"task_id": task_id},
                     )
                     return {
@@ -811,7 +1167,7 @@ class TaskFactoryPipeline:
                         "version": task_version,
                         "family_id": contract.family_id,
                         "state": current_state.value,
-                        "reason": "Frozen holdout suite failed on reference implementation; quarantined.",
+                        "reason": "Frozen holdout suite failed or references disagreed; quarantined.",
                     }
 
                 effective_policy = (
@@ -858,6 +1214,50 @@ class TaskFactoryPipeline:
 
                 # G08: Mutation evaluation + Counterexample Arena bounded repair loop.
                 if config.enable_mutation:
+                    if not adversary_generated:
+                        patched_sources: dict[str, str] = {}
+                        adv_stage = work_root / "adv_patched"
+                        if adv_stage.exists():
+                            shutil.rmtree(adv_stage)
+                        shutil.copytree(repo_base, adv_stage)
+                        try:
+                            apply_patch_safely(
+                                adv_stage,
+                                ref_a_patch,
+                                allowed_paths=contract.allowed_paths,
+                                allow_test_edits=False,
+                            )
+                            for ap in contract.allowed_paths:
+                                af = adv_stage / ap
+                                if af.is_file():
+                                    patched_sources[ap] = extract_symbol_scoped_source(
+                                        af.read_text(encoding="utf-8", errors="replace"),
+                                        contract_target_syms,
+                                        max_chars=36000,
+                                    )
+                        except ForgeBenchError:
+                            patched_sources = {}
+                        adv_res = self.model_client.generate(
+                            role="adversary",
+                            schema=AdversaryOutput,
+                            allowed_context={
+                                "opportunity_id": opp.opportunity_id,
+                                "contract": contract.model_dump(mode="json"),
+                                "reference_a_patch": ref_a_patch,
+                                "patched_sources": patched_sources,
+                                "qa_test_code": qa_test_code,
+                                "base_commit": base_commit,
+                                "policy_hash": policy_hash,
+                                "snapshot_dir": snapshot_dir,
+                            },
+                            budget=budget,
+                            request_id=f"{task_id}:v{task_version}:adversary",
+                            seed=config.seed + 404,
+                        )
+                        provenance_log.append(adv_res.provenance)
+                        semantic_proposals = adv_res.output.mutants
+                        adversary_generated = True
+
                     mutants, cand_map = evaluate_mutants(
                         task_id=task_id,
                         task_version=task_version,
@@ -872,6 +1272,7 @@ class TaskFactoryPipeline:
                         policy=policy,
                         db=self.db,
                         mutated_base_patch=contract.mutated_base_patch,
+                        enable_differential_probe=(self.model_client.mode == "live"),
                     )
                     mutation_summary = summarize_mutation_records(mutants)
                     g08 = check_g08_strength(mutants, policy)
@@ -914,49 +1315,92 @@ class TaskFactoryPipeline:
                             )
                             repair_round += 1
                             before_code = qa_test_code
-                            witness_payload: dict[str, object] = {
-                                "mutant_id": target_surv.id,
-                                "operator_kind": target_surv.operator_kind,
-                                "operator_name": target_surv.operator_name,
-                                "requirement_id": target_surv.requirement_id,
-                                "path": target_surv.path,
-                                "line_start": target_surv.line_start,
-                                "description": target_surv.description,
-                                "witness": target_surv.witness_summary,
-                            }
-                            if cand_obj and cand_obj.repair_test_addition:
-                                witness_payload["repair_test_addition"] = (
-                                    cand_obj.repair_test_addition
+                            repair_source = "qa_author_llm"
+                            # Zero-LLM differential counterexample synthesis: if Hypothesis proved a distinguishing test in live mode, apply it directly!
+                            if (
+                                self.model_client.mode == "live"
+                                and cand_obj is not None
+                                and cand_obj.operator_kind == "structural"
+                                and cand_obj.repair_test_addition
+                                and cand_obj.repair_test_addition.lstrip().startswith(
+                                    "def test_diff_"
                                 )
-                            repaired_qa = self.model_client.generate(
-                                role="qa_author",
-                                schema=TestSuiteOutput,
-                                allowed_context={
-                                    "opportunity_id": opp.opportunity_id,
-                                    "contract": contract.model_dump(mode="json"),
-                                    "statement": statement_text,
-                                    "test_conventions": repo_graph.conventions.model_dump(
-                                        mode="json"
-                                    ),
-                                    "existing_test_examples": existing_test_examples,
-                                    "current_qa_test_code": qa_test_code,
-                                    "current_trace_matrix": trace_matrix,
-                                    "base_commit": base_commit,
-                                    "policy_hash": policy_hash,
-                                    "snapshot_dir": snapshot_dir,
-                                    "repair_witness": witness_payload,
-                                },
-                                budget=budget,
-                                request_id=f"{task_id}:arena_r{repair_round}",
-                                seed=config.seed + 500 + repair_round,
-                            )
-                            provenance_log.append(repaired_qa.provenance)
-                            qa_test_code = repaired_qa.output.test_code
-                            trace_matrix = repaired_qa.output.trace_matrix
+                                and cand_obj.repair_test_addition.strip() not in qa_test_code
+                            ):
+                                added_src = cand_obj.repair_test_addition.strip()
+                                new_funcs = sorted(find_defined_test_functions(added_src))
+                                qa_test_code = qa_test_code.rstrip() + "\n\n" + added_src + "\n"
+                                if new_funcs:
+                                    existing_mapped = list(
+                                        trace_matrix.get(target_surv.requirement_id, [])
+                                    )
+                                    for fn_name in new_funcs:
+                                        if fn_name not in existing_mapped:
+                                            existing_mapped.append(fn_name)
+                                    trace_matrix = {
+                                        **trace_matrix,
+                                        target_surv.requirement_id: existing_mapped,
+                                    }
+                                repair_source = "differential_fuzzer_zero_llm"
+                            else:
+                                witness_payload: dict[str, object] = {
+                                    "mutant_id": target_surv.id,
+                                    "operator_kind": target_surv.operator_kind,
+                                    "operator_name": target_surv.operator_name,
+                                    "requirement_id": target_surv.requirement_id,
+                                    "path": target_surv.path,
+                                    "line_start": target_surv.line_start,
+                                    "description": target_surv.description,
+                                    "witness": target_surv.witness_summary,
+                                    "surviving_mutants": [
+                                        {
+                                            "operator_kind": sm.operator_kind,
+                                            "operator_name": sm.operator_name,
+                                            "requirement_id": sm.requirement_id,
+                                            "critical": sm.critical,
+                                            "path": sm.path,
+                                            "line_start": sm.line_start,
+                                            "description": sm.description,
+                                            "witness": sm.witness_summary,
+                                        }
+                                        for sm in survivors[:6]
+                                    ],
+                                }
+                                if cand_obj and cand_obj.repair_test_addition:
+                                    witness_payload["repair_test_addition"] = (
+                                        cand_obj.repair_test_addition
+                                    )
+                                repaired_qa = self.model_client.generate(
+                                    role="qa_author",
+                                    schema=TestSuiteOutput,
+                                    allowed_context={
+                                        "opportunity_id": opp.opportunity_id,
+                                        "contract": contract.model_dump(mode="json"),
+                                        "statement": statement_text,
+                                        "test_conventions": repo_graph.conventions.model_dump(
+                                            mode="json"
+                                        ),
+                                        "existing_test_examples": existing_test_examples,
+                                        "target_signatures": target_signatures,
+                                        "current_qa_test_code": qa_test_code,
+                                        "current_trace_matrix": trace_matrix,
+                                        "base_commit": base_commit,
+                                        "policy_hash": policy_hash,
+                                        "snapshot_dir": snapshot_dir,
+                                        "repair_witness": witness_payload,
+                                    },
+                                    budget=budget,
+                                    request_id=f"{task_id}:v{task_version}:arena_r{repair_round}",
+                                    seed=config.seed + 500 + repair_round,
+                                )
+                                provenance_log.append(repaired_qa.provenance)
+                                qa_test_code = repaired_qa.output.test_code
+                                trace_matrix = repaired_qa.output.trace_matrix
                             test_diff = build_unified_diff(qa_test_path, before_code, qa_test_code)
                             arena_history.append(
                                 {
                                     "round": repair_round,
+                                    "repair_source": repair_source,
                                     "surviving_mutant_id": target_surv.id,
                                     "operator_name": target_surv.operator_name,
                                     "requirement_id": target_surv.requirement_id,
@@ -969,8 +1413,12 @@ class TaskFactoryPipeline:
                                 run_id,
                                 stage="counterexample_arena",
                                 status="repairing",
-                                message=f"Arena round {repair_round} strengthened tests for surviving mutant '{target_surv.operator_name}' ({target_surv.requirement_id})",
-                                metadata={"task_id": task_id, "round": repair_round},
+                                message=f"Arena round {repair_round} ({repair_source}) strengthened tests for surviving mutant '{target_surv.operator_name}' ({target_surv.requirement_id})",
+                                metadata={
+                                    "task_id": task_id,
+                                    "round": repair_round,
+                                    "source": repair_source,
+                                },
                             )
                             current_state = self._transition_db(
                                 task_id, task_version, current_state, TaskState.VALIDATING
@@ -981,7 +1429,19 @@ class TaskFactoryPipeline:
                                     (repair_round, task_id, task_version),
                                 )
                             continue
+
+                    # Upgrade G07 with execution-backed mutant-kill verification!
+                    if config.enable_traceability:
+                        g07 = check_g07_traceability(
+                            contract,
+                            qa_test_code,
+                            trace_matrix,
+                            ref_a_vis_rep,
+                            ref_a_vis_hash,
+                            mutants=mutants,
+                        )
                 else:
+                    mutants = []
                     g08 = GateOutcome(
                         gate_id="G08",
                         name="strength",
@@ -993,16 +1453,70 @@ class TaskFactoryPipeline:
                 if arena_history:
                     arena_history[-1]["after_mutation_summary"] = mutation_summary
 
-                # G09: Clean-code and minimality evaluation on references (frozen comparator B).
+                # Differential Reference Ambiguity Probe in live mode (detect concrete Ref A vs Ref B behavioral divergence).
+                ref_diff_probe: dict[str, object] | None = None
+                if self.model_client.mode == "live" and ref_b_patch is not None:
+                    ref_diff_probe = run_differential_reference_probe(
+                        base_snapshot_dir=snapshot_dir,
+                        ref_a_patch=ref_a_patch,
+                        ref_b_patch=ref_b_patch,
+                        contract=contract,
+                        env_spec=env_spec,
+                        runner_client=self.runner_client,
+                        policy=policy,
+                    )
+
+                # G09: Clean-code and minimality evaluation on references (never default missing coverage to 1.0!).
                 cov_raw = g07.details.get("coverage_ratio")
-                mandatory_cov = float(cov_raw) if isinstance(cov_raw, (int, float)) else 1.0
+                if isinstance(cov_raw, (int, float)):
+                    mandatory_cov = float(cov_raw)
+                elif not config.enable_traceability:
+                    mandatory_cov = 0.0
+                else:
+                    mandatory_cov = 0.0
                 ms_raw = mutation_summary.get("mutation_score")
                 mut_score_val = float(ms_raw) if isinstance(ms_raw, (int, float)) else None
-                # Compute reference production semantic edit volumes fast to form comparator B.
+
+                # Compute reference production semantic edit volumes; in live mode, delta-debug minimize smallest ref for Comparator B.
                 ref_volumes = [
                     _compute_patch_production_volume(repo_base, rpatch, contract.allowed_paths)
                     for rpatch in active_refs.values()
                 ]
+                ref_minimisation: dict[str, object] = {
+                    "ran": False,
+                    "before_tokens": min(ref_volumes) if ref_volumes else None,
+                    "after_tokens": min(ref_volumes) if ref_volumes else None,
+                    "tokens_saved": 0,
+                }
+                if self.model_client.mode == "live" and active_refs:
+                    smallest_patch = min(
+                        active_refs.values(),
+                        key=lambda rp: _compute_patch_production_volume(
+                            repo_base, rp, contract.allowed_paths
+                        ),
+                    )
+                    _, before_min_vol, after_min_vol = minimize_reference_patch(
+                        base_snapshot_dir=snapshot_dir,
+                        ref_patch=smallest_patch,
+                        qa_test_path=qa_test_path,
+                        qa_test_code=qa_test_code,
+                        holdout_test_path=holdout_test_path,
+                        holdout_test_code=holdout_test_code,
+                        env_spec=env_spec,
+                        contract=contract,
+                        runner_client=self.runner_client,
+                        policy=policy,
+                        mutated_base_patch=contract.mutated_base_patch,
+                        max_probes=3,
+                    )
+                    ref_minimisation = {
+                        "ran": True,
+                        "before_tokens": before_min_vol,
+                        "after_tokens": after_min_vol,
+                        "tokens_saved": max(0, before_min_vol - after_min_vol),
+                    }
+                    if after_min_vol > 0 and after_min_vol < min(ref_volumes):
+                        ref_volumes.append(after_min_vol)
 
                 ref_quality_reports = {}
                 for rname, rpatch in active_refs.items():
@@ -1013,7 +1527,7 @@ class TaskFactoryPipeline:
                         contract=contract,
                         reference_volumes=ref_volumes,
                         profile="reference",
-                        mandatory_trace_ratio=mandatory_cov,
+                        mandatory_trace_ratio=mandatory_cov if config.enable_traceability else None,
                         eligible_mutation_kill_ratio=mut_score_val,
                         mutated_base_patch=contract.mutated_base_patch,
                     )
@@ -1038,7 +1552,7 @@ class TaskFactoryPipeline:
                     )
                 )
 
-                # Auditor session records independent provenance check.
+                # Auditor session: enforce auditor verdict instead of discarding it!
                 aud_res = self.model_client.generate(
                     role="auditor",
                     schema=AuditorOutput,
@@ -1060,6 +1574,30 @@ class TaskFactoryPipeline:
                     seed=config.seed + 606,
                 )
                 provenance_log.append(aud_res.provenance)
+                aud_verdict = aud_res.output
+                aud_meta = self.artifacts.put_json(
+                    aud_verdict.model_dump(mode="json"),
+                    artifact_type="auditor_verdict",
+                    visibility=ArtifactVisibility.OPERATOR,
+                )
+                role_hashes["auditor_verdict"] = aud_meta.sha256
+                self._link_task_artifact(task_id, task_version, "auditor_verdict", aud_meta.sha256)
+                if not aud_verdict.approved and g06.status != GateStatus.NOT_APPLICABLE:
+                    aud_note = (
+                        "; ".join(aud_verdict.notes) or "Auditor rejected task fairness/quality"
+                    )
+                    g06 = GateOutcome(
+                        gate_id="G06",
+                        name="fairness",
+                        status=GateStatus.FAIL,
+                        summary=f"Auditor rejected task: {aud_note}",
+                        evidence_hashes=[*g06.evidence_hashes, aud_meta.sha256],
+                        details={
+                            **g06.details,
+                            "auditor_approved": False,
+                            "auditor_notes": aud_verdict.notes,
+                        },
+                    )
 
                 prov_meta = self.artifacts.put_json(
                     [p.model_dump(mode="json") for p in provenance_log],
@@ -1069,17 +1607,24 @@ class TaskFactoryPipeline:
                 role_hashes["provenance"] = prov_meta.sha256
                 self._link_task_artifact(task_id, task_version, "provenance", prov_meta.sha256)
 
-                # G10: Multi-run clean replay stability check (only if prior functional/mutation gates pass).
+                # Recompute Behavioral Task DNA fingerprint with reference patch + killed mutants!
+                cand_fp = compute_task_fingerprint(
+                    task_id, contract, reference_patch=ref_a_patch, mutants=mutants
+                )
+                if config.enable_diversity:
+                    g11 = check_g11_diversity(cand_fp, corpus_fps, policy)
+
+                # G10: Always run real clean replay when prerequisites pass (works for 1 or 2 refs; never fake-PASS!).
                 prior_ok = all(
                     g.status in {GateStatus.PASS, GateStatus.NOT_APPLICABLE}
-                    for g in (g01, g02, g03, g04, g05, g06, g07, g08, g09)
+                    for g in (g01, g02, g03, g04, g05, g06, g07, g08, g09, g11)
                 )
                 replay_count = (
                     config.replay_runs
                     if config.replay_runs is not None
                     else policy.certification.clean_replay_runs
                 )
-                if prior_ok and ref_b_patch is not None:
+                if prior_ok:
                     _, g10 = replay_frozen_task(
                         task_id=task_id,
                         task_version=task_version,
@@ -1095,13 +1640,6 @@ class TaskFactoryPipeline:
                         artifacts=self.artifacts,
                         db=self.db,
                         persist=True,
-                    )
-                elif prior_ok:
-                    g10 = GateOutcome(
-                        gate_id="G10",
-                        name="stability",
-                        status=GateStatus.PASS,
-                        summary="Single-reference ablation mode stability skipped",
                     )
                 else:
                     g10 = GateOutcome(
@@ -1183,8 +1721,13 @@ class TaskFactoryPipeline:
                 "mutation_summary": mutation_summary,
                 "arena_history": arena_history,
                 "reference_volumes": ref_volumes,
+                "reference_minimisation": ref_minimisation,
                 "comparator_tokens": min(ref_volumes) if ref_volumes else None,
                 "fingerprint": cand_fp.model_dump(mode="json"),
+                "auditor_verdict": aud_verdict.model_dump(mode="json"),
+                "agreement_voting": voting_info,
+                "dropped_noisy_holdout_tests": dropped_noisy_holdout_tests,
+                "reference_diff_probe": ref_diff_probe,
                 "branch_coverage_percent": ref_results["reference_a"]["visible"][
                     0
                 ].changed_branch_coverage_percent,
@@ -1256,6 +1799,44 @@ class TaskFactoryPipeline:
                 "arena_rounds": len(arena_history),
                 "comparator_tokens": min(ref_volumes) if ref_volumes else None,
                 "fingerprint": cand_fp.model_dump(mode="json"),
+            }
+        except ForgeBenchError as exc:
+            if exc.code == ErrorCode.BUDGET_EXHAUSTED:
+                term = TaskState.QUARANTINED
+            elif exc.code in {
+                ErrorCode.UNSAFE_PATCH,
+                ErrorCode.MODEL_SCHEMA_INVALID,
+                ErrorCode.UNSAFE_PATH,
+                ErrorCode.INVALID_INPUT,
+            }:
+                term = TaskState.REJECTED
+            else:
+                term = TaskState.INFRA_ERROR
+            current_state = self._transition_db(
+                task_id,
+                task_version,
+                current_state,
+                term,
+                summary={
+                    "opportunity_id": opp.opportunity_id,
+                    "error_code": exc.code.value,
+                    "reason": exc.message,
+                },
+            )
+            self.events.append(
+                run_id,
+                stage="validate_error",
+                status=term.value.lower(),
+                message=f"Task {contract.family_id} halted during validation: {exc.message}",
+                metadata={"task_id": task_id, "error_code": exc.code.value},
+            )
+            return {
+                "task_id": task_id,
+                "version": task_version,
+                "family_id": contract.family_id,
+                "category": contract.category.value,
+                "state": current_state.value,
+                "reason": exc.message,
             }
         finally:
             shutil.rmtree(work_root, ignore_errors=True)
@@ -1463,3 +2044,280 @@ def _compute_patch_production_volume(
         return total
     finally:
         shutil.rmtree(stage, ignore_errors=True)
+
+
+def _prune_holdout_test_functions(holdout_code: str, drop_func_names: set[str]) -> str | None:
+    """Remove only specified top-level test function definitions from holdout code via AST line spans."""
+    if not drop_func_names:
+        return holdout_code
+    try:
+        tree = ast.parse(holdout_code)
+    except SyntaxError:
+        return None
+    lines = holdout_code.splitlines()
+    drop_ranges: list[tuple[int, int]] = []
+    remaining_tests = 0
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith(
+            "test_"
+        ):
+            if node.name in drop_func_names:
+                start = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+                end = node.end_lineno or node.lineno
+                drop_ranges.append((start, end))
+            else:
+                remaining_tests += 1
+    if remaining_tests < 2:
+        return None
+    drop_line_nos: set[int] = set()
+    for s, e in drop_ranges:
+        drop_line_nos.update(range(s, e + 1))
+    kept = [ln for idx, ln in enumerate(lines, 1) if idx not in drop_line_nos]
+    candidate = "\n".join(kept).rstrip() + "\n"
+    try:
+        ast.parse(candidate)
+    except SyntaxError:
+        return None
+    return candidate
+
+
+def _classify_prunable_test_justification(
+    failure_messages: list[str],
+    contract: TaskContract,
+) -> str | None:
+    """Return an explicit contract-based justification ONLY when failure stems from brittle/non-contract test assertions.
+
+    Prevents silently deleting legitimate contract requirements when multiple references share a bug.
+    """
+    combined = " ".join(failure_messages)
+    low = combined.lower()
+    if not combined.strip():
+        return None
+    if "regex pattern did not match" in low or "does not match" in low:
+        return "Test asserted brittle exception-message wording not mandated verbatim by frozen contract."
+    if "attributeerror" in low or "importerror" in low:
+        # Only prunable if the test referenced a symbol not declared in contract oracles/objective.
+        contract_text = (
+            contract.objective
+            + " "
+            + " ".join(r.behavior + " " + r.oracle for r in contract.requirements)
+        ).lower()
+        return (
+            "Test referenced an attribute or import not exposed by the frozen contract interface."
+            if "has no attribute" in low
+            and not any(tok in contract_text for tok in ("__init__", "export"))
+            else "Test referenced undeclared attribute/symbol outside frozen contract specification."
+        )
+    if "typeerror" in low and (
+        "unexpected keyword argument" in low or "positional argument" in low
+    ):
+        return "Test invoked an undeclared parameter/signature contradicting the frozen contract."
+    return None
+
+
+def _resolve_live_agreement_voting(
+    *,
+    candidate_refs: dict[str, str],
+    ref_results: dict[str, dict[str, tuple[ExecutionReport, str]]],
+    ref_reg_results: dict[str, tuple[ExecutionReport, str]],
+    holdout_test_code: str,
+    qa_test_code: str,
+    contract: TaskContract,
+    baseline_test_ids: list[str],
+    trace_matrix: dict[str, list[str]] | None = None,
+) -> tuple[list[str], str | None, list[str], dict[str, object]]:
+    """CodeT dual-agreement voting over generated references x frozen holdout tests.
+
+    1. Keep references that pass 100% of visible tests and preserve 100% of baseline regression tests.
+    2. Select the largest pairwise structurally distinct cluster (verified via G06 AST isomorphism).
+    3. Compute per-holdout-test agreement across the cluster:
+       - If any holdout test splits references (some pass, some fail), report genuine ambiguity (quarantine).
+       - If all agreeing references fail a specific holdout test (0% pass rate) while >=2 other holdout
+         tests pass on 100% of agreeing references, prune ONLY those 0%-consensus noisy holdout tests.
+    """
+    expected_base = set(baseline_test_ids)
+    reg_valid_refs: list[str] = []
+    for rname in candidate_refs:
+        vis_rep, _ = ref_results[rname]["visible"]
+        reg_rep, _ = ref_reg_results[rname]
+        reg_out = normalize_test_outcomes(reg_rep)
+        reg_ok = not reg_rep.infra_error and all(
+            reg_out.get(tid) == "passed" for tid in expected_base
+        )
+        if (
+            reg_ok
+            and not vis_rep.infra_error
+            and vis_rep.error_count == 0
+            and vis_rep.passed_count > 0
+        ):
+            reg_valid_refs.append(rname)
+
+    full_vis_refs = [
+        rname
+        for rname in reg_valid_refs
+        if ref_results[rname]["visible"][0].failed_count == 0
+        and ref_results[rname]["visible"][0].exit_code == 0
+    ]
+    pool_refs = full_vis_refs if len(full_vis_refs) >= 2 else reg_valid_refs
+
+    # Filter to pairwise structurally distinct references (via G06 alpha-renamed AST fairness check).
+    distinct_refs: list[str] = []
+    for rname in pool_refs:
+        if all(
+            check_g06_fairness(
+                qa_test_code, candidate_refs[prev], candidate_refs[rname], contract
+            ).status
+            == GateStatus.PASS
+            for prev in distinct_refs
+        ):
+            distinct_refs.append(rname)
+
+    if len(distinct_refs) < 2:
+        return (
+            [],
+            None,
+            [],
+            {
+                "valid_visible_refs": full_vis_refs,
+                "regression_valid_refs": reg_valid_refs,
+                "distinct_refs": distinct_refs,
+                "decision": "insufficient_distinct_visible_refs",
+            },
+        )
+
+    dropped_vis_tests: list[str] = []
+    pruning_justifications: list[dict[str, object]] = []
+    mandatory_req_ids = [r.id for r in contract.requirements if r.priority == "mandatory"]
+    if len(full_vis_refs) < 2:
+        vis_by_fn: dict[str, dict[str, str]] = {}
+        vis_msgs_by_fn: dict[str, list[str]] = {}
+        for rname in distinct_refs:
+            vrep, _ = ref_results[rname]["visible"]
+            for tc in vrep.test_outcomes:
+                fn = tc.node_id.split("::")[-1].split("[")[0]
+                prev = vis_by_fn.setdefault(fn, {}).get(rname)
+                if prev is None or prev == "passed":
+                    vis_by_fn[fn][rname] = tc.outcome
+                if tc.outcome != "passed" and tc.message:
+                    vis_msgs_by_fn.setdefault(fn, []).append(tc.message[:240])
+        vis_pass: list[str] = []
+        vis_fail: list[str] = []
+        vis_disp: list[str] = []
+        for fn, outs in sorted(vis_by_fn.items()):
+            vals = [outs.get(rname, "failed") for rname in distinct_refs]
+            if all(v == "passed" for v in vals):
+                vis_pass.append(fn)
+            elif all(v != "passed" for v in vals):
+                vis_fail.append(fn)
+            else:
+                vis_disp.append(fn)
+        # Safety audit: NEVER drop a visible test without a concrete contract-contradiction justification,
+        # and NEVER drop the sole test covering any mandatory requirement!
+        unjustified_vis: list[str] = []
+        for fn in vis_fail:
+            just = _classify_prunable_test_justification(vis_msgs_by_fn.get(fn, []), contract)
+            if just is None:
+                unjustified_vis.append(fn)
+            else:
+                pruning_justifications.append(
+                    {
+                        "suite": "visible",
+                        "test_name": fn,
+                        "failure_messages": vis_msgs_by_fn.get(fn, [])[:2],
+                        "contract_justification": just,
+                    }
+                )
+        sole_req_violated = False
+        if trace_matrix and vis_fail:
+            drop_set = set(vis_fail)
+            for rid in mandatory_req_ids:
+                mapped = trace_matrix.get(rid, [])
+                if mapped and not [fn for fn in mapped if fn not in drop_set]:
+                    sole_req_violated = True
+                    break
+        if vis_disp or len(vis_pass) < 2 or unjustified_vis or sole_req_violated:
+            return (
+                [],
+                None,
+                [],
+                {
+                    "valid_visible_refs": full_vis_refs,
+                    "distinct_refs": distinct_refs,
+                    "disputed_visible_tests": vis_disp,
+                    "unanimous_pass_visible_tests": vis_pass,
+                    "unjustified_failing_visible_tests": unjustified_vis,
+                    "sole_mandatory_req_blocked": sole_req_violated,
+                    "decision": (
+                        "quarantined_shared_reference_bug_or_unjustified_prune"
+                        if (unjustified_vis or sole_req_violated)
+                        else "quarantined_visible_reference_disagreement"
+                    ),
+                },
+            )
+        dropped_vis_tests = vis_fail
+
+    # Build per-holdout-test pass matrix across distinct agreeing references.
+    per_test_outcomes: dict[str, dict[str, str]] = {}
+    hold_msgs_by_fn: dict[str, list[str]] = {}
+    for rname in distinct_refs:
+        hold_rep, _ = ref_results[rname]["holdout"]
+        for tc in hold_rep.test_outcomes:
+            fn = tc.node_id.split("::")[-1].split("[")[0]
+            per_test_outcomes.setdefault(fn, {})[rname] = tc.outcome
+            if tc.outcome != "passed" and tc.message:
+                hold_msgs_by_fn.setdefault(fn, []).append(tc.message[:240])
+
+    unanimous_pass: list[str] = []
+    unanimous_fail: list[str] = []
+    disputed_tests: list[str] = []
+    for fn, outcomes in sorted(per_test_outcomes.items()):
+        vals = [outcomes.get(rname, "failed") for rname in distinct_refs]
+        if all(v == "passed" for v in vals):
+            unanimous_pass.append(fn)
+        elif all(v != "passed" for v in vals):
+            unanimous_fail.append(fn)
+        else:
+            disputed_tests.append(fn)
+
+    unjustified_holdout: list[str] = []
+    for fn in unanimous_fail:
+        just = _classify_prunable_test_justification(hold_msgs_by_fn.get(fn, []), contract)
+        if just is None:
+            unjustified_holdout.append(fn)
+        else:
+            pruning_justifications.append(
+                {
+                    "suite": "holdout",
+                    "test_name": fn,
+                    "failure_messages": hold_msgs_by_fn.get(fn, [])[:2],
+                    "contract_justification": just,
+                }
+            )
+
+    info: dict[str, object] = {
+        "valid_visible_refs": full_vis_refs,
+        "distinct_refs": distinct_refs,
+        "dropped_noisy_visible_tests": dropped_vis_tests,
+        "unanimous_pass_holdout_tests": unanimous_pass,
+        "unanimous_fail_holdout_tests": unanimous_fail,
+        "disputed_holdout_tests": disputed_tests,
+        "unjustified_failing_holdout_tests": unjustified_holdout,
+        "pruning_justifications": pruning_justifications,
+    }
+
+    if disputed_tests:
+        info["decision"] = "quarantined_reference_disagreement"
+        return [], None, [], info
+    if not unanimous_fail and len(unanimous_pass) >= 1:
+        info["decision"] = "unanimous_holdout_pass"
+        return distinct_refs, None, [], info
+    if unanimous_fail and not unjustified_holdout and len(unanimous_pass) >= 2:
+        pruned = _prune_holdout_test_functions(holdout_test_code, set(unanimous_fail))
+        if pruned is not None:
+            info["decision"] = "pruned_contract_contradicting_holdout_tests"
+            return distinct_refs, pruned, unanimous_fail, info
+    if unjustified_holdout:
+        info["decision"] = "quarantined_unjustified_holdout_failure"
+        return [], None, [], info
+    info["decision"] = "quarantined_insufficient_consensus_holdout_tests"
+    return [], None, [], info

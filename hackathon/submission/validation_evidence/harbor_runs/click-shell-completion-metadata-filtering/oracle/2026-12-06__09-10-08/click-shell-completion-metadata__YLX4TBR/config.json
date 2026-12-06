@@ -1,0 +1,12 @@
+{
+    "task": {
+        "path": "/Users/apple/Desktop/ForgeBench/hackathon/tasks/click-shell-completion-metadata-filtering"
+    },
+    "trial_name": "click-shell-completion-metadata__YLX4TBR",
+    "trials_dir": "/Users/apple/Desktop/ForgeBench/hackathon/harbor_runs/click-shell-completion-metadata-filtering/oracle/2026-12-06__09-10-08",
+    "environment": {
+        "type": "docker",
+        "delete": false
+    },
+    "job_id": "e1808cf6-b18d-4630-a8c0-0bc09b908722"
+}

@@ -12,7 +12,7 @@ import type { ForgeBenchApiClient } from '../api/client';
 
 export function StatusLabel({ status }: { status: string }) {
   const norm = status.toUpperCase();
-  if (norm === 'CERTIFIED' || norm === 'PASS' || norm === 'READY' || norm === 'COMPLETED' || norm === 'KILLED' || norm === 'OK') {
+  if (norm === 'CERTIFIED' || norm === 'HARBOR_VALIDATED' || norm === 'PASS' || norm === 'READY' || norm === 'COMPLETED' || norm === 'KILLED' || norm === 'OK') {
     return (
       <span className="status-pill status-pass">
         <CheckCircle2 size={14} aria-hidden="true" />
@@ -63,14 +63,18 @@ export function MetricValue({
   sublabel?: string;
 }) {
   const display = value === null || value === undefined || value === '' ? 'Unavailable' : String(value);
+  const compact = display.length > 16;
   return (
-    <div className="panel" style={{ marginBottom: 0, padding: '12px 14px' }}>
-      <div className="meta-text">{label}</div>
-      <div className="mono" style={{ fontSize: 20, fontWeight: 600, marginTop: 4 }}>
+    <div className="fb-stat-item">
+      <div className="meta-text" style={{ fontWeight: 600 }}>{label}</div>
+      <div
+        className={`fb-stat-item__value ${compact ? 'fb-stat-item__value--compact' : ''}`.trim()}
+        title={display}
+      >
         {display}
       </div>
       {sublabel ? (
-        <div className="meta-text" style={{ marginTop: 2 }}>
+        <div className="meta-text fb-stat-item__sub">
           {sublabel}
         </div>
       ) : null}
@@ -208,7 +212,7 @@ export function DiffViewer({ title, diffText }: { title: string; diffText: strin
                 : '';
             return (
               <div key={i} className={`diff-line ${cls} ${wrap ? 'wrap' : ''}`}>
-                <span className="meta-text" style={{ userSelect: 'none' }}>{i + 1}</span>
+                <span className="diff-line__no">{i + 1}</span>
                 <span>{line}</span>
               </div>
             );
@@ -235,20 +239,24 @@ export function RunStage({ currentStage, state }: { currentStage: string; state:
         const done = idx < activeIdx || state === 'COMPLETED';
         const isCurrent = idx === activeIdx && state !== 'COMPLETED';
         const border = done
-          ? 'var(--status-pass)'
+          ? 'var(--fb-navy)'
           : isCurrent
-            ? 'var(--accent)'
-            : 'var(--border-divider)';
+            ? 'var(--fb-orange)'
+            : 'var(--fb-line)';
+        const bg = done ? 'var(--fb-navy)' : isCurrent ? 'var(--fb-orange-soft)' : 'var(--fb-paper)';
+        const fg = done ? 'var(--fb-white)' : isCurrent ? 'var(--fb-ink)' : 'var(--fb-text-3)';
         return (
           <div
             key={st}
             className="mono"
             style={{
-              padding: '4px 10px',
-              borderRadius: 6,
-              fontSize: 12,
-              border: `1px solid ${border}`,
-              color: done ? 'var(--status-pass)' : isCurrent ? 'var(--accent)' : 'var(--text-secondary)',
+              padding: '6px 14px',
+              borderRadius: 999,
+              fontSize: 14,
+              fontWeight: 600,
+              border: `2px solid ${border}`,
+              background: bg,
+              color: fg,
             }}
           >
             {st}

@@ -19,13 +19,13 @@ function RatioBar({ ratio, comparator }: { ratio: number | null; comparator: num
   const pct = Math.min(100, (ratio / 3.0) * 100);
   const color =
     ratio <= 1.5
-      ? 'var(--status-pass)'
+      ? 'var(--fb-navy)'
       : ratio <= 2.0
-        ? 'var(--status-warn)'
-        : 'var(--status-fail)';
+        ? 'var(--fb-navy-light)'
+        : 'var(--fb-orange)';
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8, fontSize: 15 }}>
         <span className="mono">
           Semantic edit ratio: <strong>{ratio.toFixed(2)}x</strong> (comparator B = {comparator} tokens)
         </span>
@@ -121,11 +121,18 @@ export function QualityInspectorScreen({
       {evalDetail ? (
         <div className="panel">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
               <strong>1. Functional Status (Prerequisite):</strong>
               <StatusLabel status={evalDetail.evaluation.functional_status} />
+              {evalDetail.evaluation.visible_only_pass ? (
+                <StatusLabel status="VISIBLE_ONLY_PASS" />
+              ) : null}
               <span className="meta-text">
-                {evalDetail.evaluation.rankable ? 'Eligible for ranking' : 'Excluded from ranking'}
+                {evalDetail.evaluation.visible_only_pass
+                  ? 'Passed visible tests only (failed hidden holdout); excluded from ranking'
+                  : evalDetail.evaluation.rankable
+                    ? 'Eligible for ranking'
+                    : 'Excluded from ranking'}
               </span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -271,7 +278,7 @@ export function EvaluationLabScreen({
               value={patchText}
               onChange={(e) => setPatchText(e.target.value)}
             />
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 15 }}>
               <input type="checkbox" checked={includeReduction} onChange={(e) => setIncludeReduction(e.target.checked)} />
               <span>Compute hypothetical reduction suggestions (operator view only; never alters patch)</span>
             </label>
@@ -298,7 +305,20 @@ export function EvaluationLabScreen({
             getRowKey={(ev) => ev.id}
             columns={[
               { key: 'lbl', header: 'Candidate', render: (ev) => <span className="mono">{ev.candidate_label}</span> },
-              { key: 'fn', header: 'Functional', render: (ev) => <StatusLabel status={ev.functional_status} /> },
+              {
+                key: 'fn',
+                header: 'Functional',
+                render: (ev) => (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                    <StatusLabel status={ev.functional_status} />
+                    {ev.visible_only_pass ? (
+                      <span className="status-pill status-warn" title="Passed visible tests but failed hidden holdout">
+                        Visible-only
+                      </span>
+                    ) : null}
+                  </div>
+                ),
+              },
               { key: 'ql', header: 'Quality', render: (ev) => <StatusLabel status={ev.quality_status} /> },
               { key: 'sc', header: 'Score', render: (ev) => <span className="mono">{ev.rankable && ev.composite_score !== null ? ev.composite_score : 'Unranked'}</span> },
             ]}
@@ -508,8 +528,11 @@ export function ExperimentLabScreen({ client }: { client: ForgeBenchApiClient })
           <strong>Observed Measured Results</strong>
           {selected ? (
             <div style={{ marginTop: 8 }}>
-              <div className="meta-text mono" style={{ marginBottom: 8 }}>
-                {selected.kind} | policy {selected.policy_id} | mode {selected.model_mode} | wall {selected.wall_seconds}s
+              <div className="fb-meta-strip mono" style={{ marginBottom: 10 }}>
+                <span>{selected.kind}</span>
+                <span>policy {selected.policy_id}</span>
+                <span>mode {selected.model_mode}</span>
+                <span>wall {selected.wall_seconds}s</span>
               </div>
               <pre className="diff-box mono" style={{ padding: 10, maxHeight: 360 }}>
                 {JSON.stringify(selected.results, null, 2)}

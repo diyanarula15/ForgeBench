@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -83,6 +85,31 @@ class EventLog:
         ]
 
 
+_WORKER_PID_RE = re.compile(r"^worker-(\d+)-[0-9a-f]+$")
+
+
+def _is_owner_dead(lease_owner: str | None, active_local_owners: set[str] | None) -> bool:
+    """Return True when a worker-<pid>-<hex> lease owner belongs to a dead or abandoned process."""
+    if not lease_owner:
+        return False
+    match = _WORKER_PID_RE.match(lease_owner)
+    if match is None:
+        return False
+    owner_pid = int(match.group(1))
+    if owner_pid == os.getpid():
+        # Same process: dead only when active_local_owners was supplied and does not include it.
+        return active_local_owners is not None and lease_owner not in active_local_owners
+    try:
+        os.kill(owner_pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    except OSError:
+        return False
+    return False
+
+
 class JobQueue:
     """SQLite-backed durable job queue with worker leases and crash recovery."""
 
@@ -133,33 +160,151 @@ class JobQueue:
             )
         return job_id
 
-    def claim_next(self, *, worker_id: str, lease_seconds: int = 120) -> dict[str, Any] | None:
+    def recover_expired_leases(
+        self, *, active_local_owners: set[str] | None = None
+    ) -> list[dict[str, Any]]:
+        """Requeue or fail RUNNING jobs whose lease expired OR whose owning worker process died."""
+        now = utc_now_iso()
+        recovered: list[dict[str, Any]] = []
+        with self.db.transaction() as conn:
+            running = conn.execute(
+                """
+                SELECT id, run_id, step, attempt, max_attempts, lease_owner, lease_until
+                FROM jobs
+                WHERE state = 'RUNNING';
+                """
+            ).fetchall()
+            stale_rows = []
+            for row in running:
+                lease_until = row["lease_until"]
+                expired = lease_until is not None and str(lease_until) < now
+                dead_owner = _is_owner_dead(
+                    str(row["lease_owner"]) if row["lease_owner"] is not None else None,
+                    active_local_owners,
+                )
+                if expired or dead_owner:
+                    stale_rows.append((row, "lease_expired" if expired else "dead_worker_pid"))
+            for row, reason in stale_rows:
+                job_id = str(row["id"])
+                exhausted = int(row["attempt"]) >= int(row["max_attempts"])
+                next_state = "FAILED" if exhausted else "QUEUED"
+                conn.execute(
+                    """
+                    UPDATE jobs
+                    SET state = ?,
+                        lease_owner = NULL,
+                        lease_until = NULL,
+                        error_code = CASE WHEN ? THEN 'LEASE_EXPIRED' ELSE error_code END,
+                        error_message = CASE
+                            WHEN ? THEN ?
+                            ELSE error_message
+                        END,
+                        updated_at = ?
+                    WHERE id = ? AND state = 'RUNNING';
+                    """,
+                    (
+                        next_state,
+                        1 if exhausted else 0,
+                        1 if exhausted else 0,
+                        f"Worker interrupted ({reason}) before completion",
+                        now,
+                        job_id,
+                    ),
+                )
+                recovered.append(
+                    {
+                        "id": job_id,
+                        "run_id": row["run_id"],
+                        "step": str(row["step"]),
+                        "next_state": next_state,
+                        "reason": reason,
+                    }
+                )
+        return recovered
+
+    def list_queued_jobs(self, *, step: str | None = None) -> list[dict[str, Any]]:
+        """Return durable QUEUED jobs in FIFO order for startup/worker dispatch."""
+        with self.db.read() as conn:
+            if step is not None:
+                rows = conn.execute(
+                    """
+                    SELECT id, run_id, task_id, task_version, step, payload_json, attempt, max_attempts
+                    FROM jobs
+                    WHERE state = 'QUEUED' AND step = ?
+                    ORDER BY created_at ASC;
+                    """,
+                    (step,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT id, run_id, task_id, task_version, step, payload_json, attempt, max_attempts
+                    FROM jobs
+                    WHERE state = 'QUEUED'
+                    ORDER BY created_at ASC;
+                    """
+                ).fetchall()
+        return [
+            {
+                "id": str(row["id"]),
+                "run_id": row["run_id"],
+                "task_id": row["task_id"],
+                "task_version": row["task_version"],
+                "step": str(row["step"]),
+                "payload": json.loads(str(row["payload_json"])),
+                "attempt": int(row["attempt"]),
+                "max_attempts": int(row["max_attempts"]),
+            }
+            for row in rows
+        ]
+
+    def renew_lease(self, job_id: str, *, worker_id: str, lease_seconds: int = 120) -> bool:
         now_dt = datetime.now(UTC)
         now = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
         lease_until = (now_dt + timedelta(seconds=lease_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
         with self.db.transaction() as conn:
-            # Recover expired leases first so a crashed worker does not stall jobs.
-            conn.execute(
+            cur = conn.execute(
                 """
                 UPDATE jobs
-                SET state = CASE WHEN attempt >= max_attempts THEN 'FAILED' ELSE 'QUEUED' END,
-                    lease_owner = NULL,
-                    lease_until = NULL,
-                    error_code = CASE WHEN attempt >= max_attempts THEN 'LEASE_EXPIRED' ELSE error_code END,
-                    updated_at = ?
-                WHERE state = 'RUNNING' AND lease_until IS NOT NULL AND lease_until < ?;
+                SET lease_until = ?, updated_at = ?
+                WHERE id = ? AND state = 'RUNNING' AND lease_owner = ?;
                 """,
-                (now, now),
+                (lease_until, now, job_id, worker_id),
             )
-            row = conn.execute(
-                """
-                SELECT id, run_id, task_id, task_version, step, payload_json, attempt, max_attempts
-                FROM jobs
-                WHERE state = 'QUEUED'
-                ORDER BY created_at ASC
-                LIMIT 1;
-                """
-            ).fetchone()
+            return cur.rowcount > 0
+
+    def claim_next(
+        self,
+        *,
+        worker_id: str,
+        lease_seconds: int = 120,
+        job_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        self.recover_expired_leases()
+        now_dt = datetime.now(UTC)
+        now = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        lease_until = (now_dt + timedelta(seconds=lease_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self.db.transaction() as conn:
+            if job_id is not None:
+                row = conn.execute(
+                    """
+                    SELECT id, run_id, task_id, task_version, step, payload_json, attempt, max_attempts
+                    FROM jobs
+                    WHERE id = ? AND state = 'QUEUED'
+                    LIMIT 1;
+                    """,
+                    (job_id,),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    """
+                    SELECT id, run_id, task_id, task_version, step, payload_json, attempt, max_attempts
+                    FROM jobs
+                    WHERE state = 'QUEUED'
+                    ORDER BY created_at ASC
+                    LIMIT 1;
+                    """
+                ).fetchone()
             if row is None:
                 return None
             conn.execute(

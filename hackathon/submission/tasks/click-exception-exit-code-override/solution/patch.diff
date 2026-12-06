@@ -1,0 +1,50 @@
+diff --git a/src/click/exceptions.py b/src/click/exceptions.py
+--- a/src/click/exceptions.py
++++ b/src/click/exceptions.py
+@@ -40,13 +40,15 @@
+ 
+     show_color: t.Final[bool | None]
+     message: t.Final[str]
+-
+-    def __init__(self, message: str) -> None:
++    exit_code: int
++
++    def __init__(self, message: str, exit_code: int | None = None) -> None:
+         super().__init__(message)
+         # The context will be removed by the time we print the message, so cache
+         # the color settings here to be used later on (in `show`)
+         self.show_color = resolve_color_default()
+         self.message = message
++        self.exit_code = exit_code if exit_code is not None else self.exit_code
+ 
+     def format_message(self) -> str:
+         return self.message
+@@ -79,8 +81,10 @@
+     ctx: Context | None
+     cmd: t.Final[Command | None]
+ 
+-    def __init__(self, message: str, ctx: Context | None = None) -> None:
+-        super().__init__(message)
++    def __init__(
++        self, message: str, ctx: Context | None = None, exit_code: int | None = None
++    ) -> None:
++        super().__init__(message, exit_code=exit_code)
+         self.ctx = ctx
+         self.cmd = self.ctx.command if self.ctx else None
+ 
+@@ -345,11 +349,13 @@
+     ui_filename: t.Final[str]
+     filename: t.Final[str]
+ 
+-    def __init__(self, filename: str, hint: str | None = None) -> None:
++    def __init__(
++        self, filename: str, hint: str | None = None, exit_code: int | None = None
++    ) -> None:
+         if hint is None:
+             hint = _("unknown error")
+ 
+-        super().__init__(hint)
++        super().__init__(hint, exit_code=exit_code)
+         self.ui_filename = format_filename(filename)
+         self.filename = filename
+ 

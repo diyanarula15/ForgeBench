@@ -1,0 +1,18 @@
+{
+    "job_name": "2026-12-06__09-01-19",
+    "jobs_dir": "/Users/apple/Desktop/ForgeBench/hackathon/harbor_runs/click-exception-exit-code-override/nop",
+    "environment": {
+        "type": "docker",
+        "delete": false
+    },
+    "agents": [
+        {
+            "name": "nop"
+        }
+    ],
+    "tasks": [
+        {
+            "path": "/Users/apple/Desktop/ForgeBench/hackathon/tasks/click-exception-exit-code-override"
+        }
+    ]
+}

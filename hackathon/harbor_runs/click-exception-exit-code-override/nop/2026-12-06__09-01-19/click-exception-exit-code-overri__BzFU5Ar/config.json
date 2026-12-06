@@ -1,0 +1,15 @@
+{
+    "task": {
+        "path": "/Users/apple/Desktop/ForgeBench/hackathon/tasks/click-exception-exit-code-override"
+    },
+    "trial_name": "click-exception-exit-code-overri__BzFU5Ar",
+    "trials_dir": "/Users/apple/Desktop/ForgeBench/hackathon/harbor_runs/click-exception-exit-code-override/nop/2026-12-06__09-01-19",
+    "agent": {
+        "name": "nop"
+    },
+    "environment": {
+        "type": "docker",
+        "delete": false
+    },
+    "job_id": "ee4eefd1-eaa4-4682-857b-42ba0a94c321"
+}

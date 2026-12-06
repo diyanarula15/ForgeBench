@@ -1,0 +1,19 @@
+{
+  "tests/test_utils/test_KeepOpenFile.py::test_iter_keepopenfile": "passed",
+  "tests/test_utils/test_LazyFile.py::test_iter_lazyfile": "passed",
+  "tests/test_utils/test__detect_program_name.py::test_detect_program_name[example.py-None-example.py]": "passed",
+  "tests/test_utils/test__detect_program_name.py::test_detect_program_name[/foo/bar/example.py-None-example.py]": "passed",
+  "tests/test_utils/test__detect_program_name.py::test_detect_program_name[example-None-example]": "passed",
+  "tests/test_utils/test__detect_program_name.py::test_detect_program_name[example/__main__.py-example-python -m example]": "passed",
+  "tests/test_utils/test__detect_program_name.py::test_detect_program_name[example/cli.py-example-python -m example.cli]": "passed",
+  "tests/test_utils/test__detect_program_name.py::test_detect_program_name[example--example]": "passed",
+  "tests/test_utils/test__expand_args.py::test_expand_args": "passed",
+  "tests/test_utils/test_confirm.py::test_prompts": "passed",
+  "tests/test_utils/test_confirm.py::test_confirm_repeat": "passed",
+  "tests/test_utils/test_echo.py::test_echo": "passed",
+  "tests/test_utils/test_echo.py::test_echo_custom_file": "passed",
+  "tests/test_utils/test_echo.py::test_echo_no_streams": "passed",
+  "tests/test_utils/test_echo.py::test_echo_with_capsys": "passed",
+  "tests/test_utils/test_echo.py::test_echo_color_flag": "passed",
+  "tests/test_utils/test_echo.py::test_echo_writing_to_standard_error": "passed"
+}

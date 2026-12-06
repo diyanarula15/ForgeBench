@@ -1,0 +1,12 @@
+{
+    "task": {
+        "path": "/Users/apple/Desktop/ForgeBench/hackathon/tasks/click-parser-stop-on-first-argument"
+    },
+    "trial_name": "click-parser-stop-on-first-argum__3bBWnhn",
+    "trials_dir": "/Users/apple/Desktop/ForgeBench/hackathon/harbor_runs/click-parser-stop-on-first-argument/oracle/2026-12-06__09-07-49",
+    "environment": {
+        "type": "docker",
+        "delete": false
+    },
+    "job_id": "60840d1e-2af9-4221-8bf5-5eef3c1c4b4f"
+}

@@ -3,6 +3,7 @@ import type {
   CandidateEvaluationSummary,
   ExperimentDetail,
   ExperimentSummary,
+  HarborSuiteReport,
   HealthReport,
   PolicyItem,
   ReplayReport,
@@ -275,5 +276,9 @@ export class ForgeBenchApiClient {
 
   getExperiment(id: string): Promise<ExperimentDetail> {
     return this.requestJson<ExperimentDetail>(`/v1/experiments/${encodeURIComponent(id)}`);
+  }
+
+  getHarborSuite(): Promise<HarborSuiteReport> {
+    return this.requestJson<HarborSuiteReport>('/v1/harbor/suite');
   }
 }

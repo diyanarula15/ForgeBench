@@ -1,0 +1,6 @@
+{
+  "test_feature.py::test_get_completions_filtering_logic": "passed",
+  "test_feature.py::test_get_completions_missing_key_exclusion": "passed",
+  "test_feature.py::test_get_completions_empty_filter": "passed",
+  "test_feature.py::test_get_completions_empty_list_handling": "passed"
+}

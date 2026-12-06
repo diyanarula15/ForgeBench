@@ -1,0 +1,8 @@
+[
+  "tests/test_feature.py::test_lazy_file_ensure_open_false_is_lazy",
+  "tests/test_feature.py::test_lazy_file_ensure_open_true_is_eager",
+  "tests/test_feature.py::test_lazy_file_ensure_open_raises_oserror",
+  "tests/test_feature.py::test_lazy_file_ensure_open_respects_should_close",
+  "tests/test_feature.py::test_lazy_file_ensure_open_stdin_stdout_behavior",
+  "tests/test_feature.py::test_lazy_file_ensure_open_idempotent_open"
+]

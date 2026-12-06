@@ -55,6 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--category", action="append", choices=[c.value for c in TaskCategory], default=[]
     )
     gen_p.add_argument("--replay-runs", type=int, default=None)
+    gen_p.add_argument("--concurrency", type=int, default=1)
 
     task_parser = subparsers.add_parser("task", help="List and inspect generated tasks")
     task_sub = task_parser.add_subparsers(dest="task_cmd", required=True)
@@ -113,6 +114,68 @@ def build_parser() -> argparse.ArgumentParser:
     serve_parser = subparsers.add_parser("serve", help="Run local FastAPI server")
     serve_parser.add_argument("--host", type=str, default=None)
     serve_parser.add_argument("--port", type=int, default=None)
+
+    harbor_parser = subparsers.add_parser(
+        "harbor", help="Generate and validate Harbor v0.25.x task packages"
+    )
+    harbor_sub = harbor_parser.add_subparsers(dest="harbor_cmd", required=True)
+    hgen_p = harbor_sub.add_parser(
+        "generate", help="Run automated Harbor task factory on a local Git clone"
+    )
+    hgen_p.add_argument("--repo-dir", required=True, type=Path)
+    hgen_p.add_argument("--out-dir", required=True, type=Path)
+    hgen_p.add_argument("--count", type=int, default=5)
+    hgen_p.add_argument("--model", type=str, default="gemini-3.5-flash-lite")
+    hgen_p.add_argument("--author", type=str, default="PunjabiAgye oye")
+    hgen_p.add_argument("--skip-docker", action="store_true")
+    hgen_p.add_argument("--skip-mutation", action="store_true")
+    hgen_p.add_argument("--resume", action="store_true")
+    hgen_p.add_argument(
+        "--isolation-mode",
+        choices=["docker_vm_isolated", "trusted_local_subprocess"],
+        default="docker_vm_isolated",
+        help="Runner isolation mode for preflight and mutation execution (default: docker_vm_isolated)",
+    )
+    hgen_p.add_argument(
+        "--allow-trusted-local",
+        action="store_true",
+        help="Explicitly opt into lower-assurance host subprocess execution (trusted repos only)",
+    )
+    hgen_p.add_argument(
+        "--docker-image",
+        type=str,
+        default="forgebench-runner:py312",
+        help="Pinned Docker runner image for docker_vm_isolated execution",
+    )
+
+    hval_p = harbor_sub.add_parser(
+        "validate", help="Run Harbor nop/oracle Docker validation on a task package"
+    )
+    hval_p.add_argument("task_dir", type=Path)
+    hval_p.add_argument("--out-dir", required=True, type=Path)
+    hval_p.add_argument(
+        "--repo-dir",
+        type=Path,
+        default=None,
+        help="Optional pinned base clone to also run AST mutation and clean-code audit",
+    )
+    hval_p.add_argument(
+        "--isolation-mode",
+        choices=["docker_vm_isolated", "trusted_local_subprocess"],
+        default="docker_vm_isolated",
+        help="Runner isolation mode for mutation audit (default: docker_vm_isolated)",
+    )
+    hval_p.add_argument(
+        "--allow-trusted-local",
+        action="store_true",
+        help="Explicitly opt into lower-assurance host subprocess execution (trusted repos only)",
+    )
+    hval_p.add_argument(
+        "--docker-image",
+        type=str,
+        default="forgebench-runner:py312",
+        help="Pinned Docker runner image for docker_vm_isolated mutation execution",
+    )
 
     return parser
 
@@ -179,6 +242,7 @@ def main(argv: list[str] | None = None) -> int:
                 categories=[TaskCategory(c) for c in args.category],
                 seed=args.seed,
                 replay_runs=args.replay_runs,
+                concurrency=args.concurrency,
             )
             res = service.create_factory_run(cfg, policy_path=args.policy, run_async=False)
             print(json.dumps(res, indent=2))
@@ -264,6 +328,51 @@ def main(argv: list[str] | None = None) -> int:
             port = args.port or settings.api_port
             uvicorn.run(create_app(service=service), host=host, port=port)
             return 0
+
+        if args.command == "harbor" and args.harbor_cmd == "generate":
+            from forgebench.domain.models import IsolationMode
+            from forgebench.factory.harbor_pipeline import run_harbor_task_factory
+
+            harbor_report = run_harbor_task_factory(
+                repo_dir=args.repo_dir.resolve(),
+                out_dir=args.out_dir.resolve(),
+                count=args.count,
+                model_name=args.model,
+                author_name=args.author,
+                run_docker_validation=not args.skip_docker,
+                run_mutation_audit=not args.skip_mutation,
+                resume_existing=args.resume,
+                workspace_root=settings.workspace_root,
+                isolation_mode=IsolationMode(args.isolation_mode),
+                docker_image=args.docker_image,
+                allow_trusted_local=args.allow_trusted_local,
+            )
+            print(json.dumps(harbor_report, indent=2))
+            raw_exported = harbor_report.get("exported_count")
+            exported = raw_exported if isinstance(raw_exported, int) else 0
+            return 0 if exported >= args.count else 1
+
+        if args.command == "harbor" and args.harbor_cmd == "validate":
+            from forgebench.domain.models import IsolationMode
+            from forgebench.evaluation.harbor import (
+                run_harbor_mutation_and_quality,
+                run_harbor_validation,
+            )
+
+            val_res = run_harbor_validation(args.task_dir.resolve(), args.out_dir.resolve())
+            payload: dict[str, object] = val_res.model_dump(mode="json")
+            if args.repo_dir is not None:
+                audit_res = run_harbor_mutation_and_quality(
+                    args.task_dir.resolve(),
+                    args.repo_dir.resolve(),
+                    service.default_policy,
+                    isolation_mode=IsolationMode(args.isolation_mode),
+                    docker_image=args.docker_image,
+                    allow_trusted_local=args.allow_trusted_local,
+                )
+                payload["mutation_and_quality"] = audit_res.model_dump(mode="json")
+            print(json.dumps(payload, indent=2))
+            return 0 if val_res.passed_validation else 1
 
         parser.print_help()
         return 2

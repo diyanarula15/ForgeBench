@@ -1,0 +1,40 @@
+diff --git a/src/click/parser.py b/src/click/parser.py
+--- a/src/click/parser.py
++++ b/src/click/parser.py
+@@ -238,7 +238,9 @@
+         Will be removed in Click 9.0.
+     """
+ 
+-    def __init__(self, ctx: Context | None = None) -> None:
++    def __init__(
++        self, ctx: Context | None = None, stop_on_first_argument: bool = False
++    ) -> None:
+         #: The :class:`~click.Context` for this parser.  This might be
+         #: `None` for some advanced use cases.
+         self.ctx = ctx
+@@ -247,6 +249,9 @@
+         #: non-option.  Click uses this to implement nested subcommands
+         #: safely.
+         self.allow_interspersed_args: bool = True
++        #: If this is set to `True`, the parser will stop on the first
++        #: positional argument.
++        self.stop_on_first_argument: bool = stop_on_first_argument
+         #: This tells the parser how to deal with unknown options.  By
+         #: default it will error out (which is sensible), but there is a
+         #: second mode where it will ignore it and continue processing
+@@ -334,7 +339,14 @@
+                 return
+             elif arg[:1] in self._opt_prefixes and arglen > 1:
+                 self._process_opts(arg, state)
+-            elif self.allow_interspersed_args:
++                continue
++
++            if self.stop_on_first_argument:
++                state.largs.append(arg)
++                state.largs.extend(state.rargs)
++                state.rargs.clear()
++                return
++            if self.allow_interspersed_args:
+                 state.largs.append(arg)
+             else:
+                 state.rargs.insert(0, arg)

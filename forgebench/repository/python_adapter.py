@@ -127,7 +127,9 @@ class PythonRepositoryAdapter:
         baseline_report: ExecutionReport,
         baseline_report_hash: str,
     ) -> EnvironmentSpec:
-        baseline_ids = sorted(item.node_id for item in baseline_report.test_outcomes)
+        baseline_ids = sorted(
+            item.node_id for item in baseline_report.test_outcomes if item.outcome == "passed"
+        )
         baseline_passed = (
             not baseline_report.infra_error
             and baseline_report.exit_code == 0

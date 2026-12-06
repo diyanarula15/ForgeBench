@@ -9,23 +9,25 @@ from __future__ import annotations
 
 import argparse
 import csv
+import io
 import json
 import os
 import resource
 import shutil
 import statistics
 import sys
+import tarfile
 import tempfile
 import time
-from dataclasses import replace
 from pathlib import Path
 
 from fixtures.materialize import materialize_fixture_repo
 from forgebench.config import AccessScope, load_settings
 from forgebench.domain.errors import ErrorCode, ForgeBenchError
 from forgebench.domain.models import IsolationMode, TaskContract
+from forgebench.evaluation.calibration import fit_irt_calibration
 from forgebench.factory.pipeline import FactoryRunConfig
-from forgebench.model_gateway import ModelBudget, ModelClient, PatchOutput
+from forgebench.model_gateway import ModelBudget, ModelClient, ModelRole, PatchOutput
 from forgebench.quality.diff import apply_patch_safely
 from forgebench.service import ApplicationService
 
@@ -41,6 +43,18 @@ def _require_live_key(api_key_env: str) -> str:
             "Export a real OpenAI-compatible API key before executing genuine LLM benchmarks."
         )
     return key
+
+
+def _extract_tar_gz(archive_bytes: bytes, dest: Path) -> None:
+    dest.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as tf:
+        tf.extractall(dest, filter="data")
+
+
+def _dir_bytes(path: Path) -> int:
+    if not path.exists():
+        return 0
+    return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
 
 
 def _load_repo_specs(manifest_path: Path | None) -> list[dict[str, str]]:
@@ -75,39 +89,64 @@ def _load_repo_specs(manifest_path: Path | None) -> list[dict[str, str]]:
 def run_live_generation(
     *,
     model: str,
+    architect_model: str | None,
+    secondary_models: list[str] | None = None,
     base_url: str,
     api_key_env: str,
     isolation_mode: IsolationMode,
     tasks_per_repo: int,
     seed: int,
+    concurrency: int = 1,
     manifest_path: Path | None,
     export_dir: Path,
+    persist_data_dir: Path | None = None,
     stem: str = "phase10c_live_generation",
 ) -> dict[str, object]:
-    """Generate and certify fresh tasks on pinned repositories using a genuine live LLM."""
+    """Generate and certify fresh tasks on pinned repositories using genuine live LLMs."""
     _require_live_key(api_key_env)
     repo_specs = _load_repo_specs(manifest_path)
     rows: list[dict[str, object]] = []
     model_records: list[dict[str, object]] = []
+    per_repo_metrics: list[dict[str, object]] = []
     started = time.monotonic()
 
-    with tempfile.TemporaryDirectory(prefix="fb_live_gen_") as td:
-        tp = Path(td)
-        settings = replace(
-            load_settings(
-                workspace_root=REPO_ROOT,
-                data_dir=tp / "data",
-                model_mode="live",
-                runner_mode=isolation_mode.value,
-            ),
-            model_provider="openai_compatible",
-            model_name=model,
-            model_base_url=base_url,
-            model_api_key_env=api_key_env,
+    tmp_ctx = tempfile.TemporaryDirectory(prefix="fb_live_gen_")
+    try:
+        tp = Path(tmp_ctx.name)
+        data_dir = persist_data_dir.resolve() if persist_data_dir is not None else (tp / "data")
+        if persist_data_dir is not None and data_dir.exists():
+            shutil.rmtree(data_dir)
+        data_dir.mkdir(parents=True, exist_ok=True)
+
+        settings = load_settings(
+            workspace_root=REPO_ROOT,
+            data_dir=data_dir,
+            model_mode="live",
+            runner_mode=isolation_mode.value,
+        ).model_copy(
+            update={
+                "model_provider": "openai_compatible",
+                "model_name": model,
+                "model_base_url": base_url,
+                "model_api_key_env": api_key_env,
+            }
         )
         svc = ApplicationService(settings=settings)
+        role_map: dict[ModelRole, str] = {}
+        if architect_model:
+            role_map["architect"] = architect_model
+            role_map["auditor"] = architect_model
+        if secondary_models:
+            role_map["reference_b"] = secondary_models[0]
+            role_map["holdout_qa"] = secondary_models[0]
+            role_map["reference_c"] = (
+                secondary_models[1] if len(secondary_models) > 1 else secondary_models[0]
+            )
+        if role_map:
+            svc.model_client.role_models.update(role_map)
 
         for spec in repo_specs:
+            store_before = _dir_bytes(data_dir)
             if spec["kind"] == "local":
                 rdir, _ = materialize_fixture_repo(
                     Path(spec["source"]), tp / f"repo_{spec['name']}"
@@ -131,9 +170,14 @@ def run_live_generation(
                     count=tasks_per_repo,
                     seed=seed,
                     replay_runs=2,
+                    max_tokens=1_500_000,
+                    max_cost_usd=25.0,
+                    max_calls=300,
+                    concurrency=concurrency,
                 )
             )
             repo_wall = round(time.monotonic() - t_repo, 3)
+            store_after = _dir_bytes(data_dir)
             new_calls = svc.model_client.access_log[log_offset:]
             for prov in new_calls:
                 rec = prov.model_dump(mode="json")
@@ -142,23 +186,80 @@ def run_live_generation(
 
             tasks_list = run_res["tasks"]
             assert isinstance(tasks_list, list)
+            repo_certified = 0
             for t in tasks_list:
                 if not isinstance(t, dict):
                     continue
+                tid = str(t["task_id"])
+                ver = int(t.get("version", 1))
+                det = svc.get_task_version(tid, ver, scope=AccessScope.OPERATOR)
+                task_meta = det.get("task")
+                summary = task_meta.get("summary", {}) if isinstance(task_meta, dict) else {}
+                gates = summary.get("gates", []) if isinstance(summary, dict) else []
+                failed_gates = [
+                    str(g.get("gate_id", ""))
+                    for g in gates
+                    if isinstance(g, dict) and g.get("status") not in {"PASS", "NOT_APPLICABLE"}
+                ]
+                q_a = det.get("quality_ref_a")
+                q_b = det.get("quality_ref_b")
+                state_str = str(t["state"])
+                if state_str == "CERTIFIED":
+                    repo_certified += 1
                 rows.append(
                     {
                         "repo": spec["name"],
                         "commit_sha": str(repo_obj.get("commit_sha", "")),
-                        "model": model,
-                        "task_id": str(t["task_id"]),
+                        "architect_model": architect_model or model,
+                        "worker_model": model,
+                        "task_id": tid,
+                        "version": ver,
                         "family_id": str(t["family_id"]),
-                        "category": str(t["category"]),
-                        "state": str(t["state"]),
-                        "repair_rounds": int(t.get("repair_rounds", 0)),
-                        "comparator_tokens": t.get("comparator_tokens"),
+                        "category": str(task_meta.get("category", ""))
+                        if isinstance(task_meta, dict)
+                        else str(t.get("category", "")),
+                        "objective": str(task_meta.get("objective", ""))
+                        if isinstance(task_meta, dict)
+                        else "",
+                        "state": state_str,
+                        "reason": str(t.get("reason", "")),
+                        "failed_gates": failed_gates,
+                        "repair_rounds": int(
+                            str(t.get("arena_rounds", t.get("repair_rounds", 0)) or 0)
+                        ),
+                        "comparator_tokens": task_meta.get("comparator_tokens")
+                        if isinstance(task_meta, dict)
+                        else None,
+                        "ref_a_quality_status": q_a.get("status")
+                        if isinstance(q_a, dict)
+                        else None,
+                        "ref_a_quality_score": q_a.get("composite_score")
+                        if isinstance(q_a, dict)
+                        else None,
+                        "ref_b_quality_status": q_b.get("status")
+                        if isinstance(q_b, dict)
+                        else None,
+                        "ref_b_quality_score": q_b.get("composite_score")
+                        if isinstance(q_b, dict)
+                        else None,
                         "repo_wall_seconds": repo_wall,
                     }
                 )
+
+            per_repo_metrics.append(
+                {
+                    "repo": spec["name"],
+                    "proposed": len(tasks_list),
+                    "certified": repo_certified,
+                    "vendi_diversity": run_res.get("vendi_diversity"),
+                    "wall_seconds": repo_wall,
+                    "model_calls": len(new_calls),
+                    "tokens_used": sum(p.tokens_in + p.tokens_out for p in new_calls),
+                    "artifact_store_delta_bytes": max(0, store_after - store_before),
+                }
+            )
+    finally:
+        tmp_ctx.cleanup()
 
     certified = sum(1 for r in rows if r["state"] == "CERTIFIED")
     rejected = sum(1 for r in rows if r["state"] == "REJECTED")
@@ -169,12 +270,13 @@ def run_live_generation(
         int(str(m.get("tokens_in", 0))) + int(str(m.get("tokens_out", 0))) for m in model_records
     )
     total_cost = round(sum(float(str(m.get("estimated_cost_usd", 0.0))) for m in model_records), 6)
-    peak_rss_kb = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    peak_rss_bytes = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
 
     report: dict[str, object] = {
         "status": "COMPLETED",
         "experiment": stem,
-        "model": model,
+        "architect_model": architect_model or model,
+        "worker_model": model,
         "base_url": base_url,
         "isolation_mode": isolation_mode.value,
         "repositories": [s["name"] for s in repo_specs],
@@ -193,7 +295,8 @@ def run_live_generation(
         "total_cost_usd": total_cost,
         "cost_per_certified_task_usd": round(total_cost / certified, 6) if certified else None,
         "wall_seconds": round(time.monotonic() - started, 2),
-        "peak_rss_kb": peak_rss_kb,
+        "peak_rss_bytes": peak_rss_bytes,
+        "per_repository_metrics": per_repo_metrics,
         "model_execution_records": model_records,
         "rows": rows,
     }
@@ -211,6 +314,7 @@ def run_multi_model_eval(
     max_tokens_per_task: int,
     seed: int,
     export_dir: Path,
+    certified_data_dir: Path | None = None,
     stem: str = "phase10d_multi_model_eval",
 ) -> dict[str, object]:
     """Compare real coding models on certified tasks under identical constraints and Docker isolation."""
@@ -221,35 +325,84 @@ def run_multi_model_eval(
 
     with tempfile.TemporaryDirectory(prefix="fb_live_eval_") as td:
         tp = Path(td)
-        factory_svc = ApplicationService(
-            settings=load_settings(
-                workspace_root=REPO_ROOT,
-                data_dir=tp / "data",
-                model_mode="recorded",
-                runner_mode=isolation_mode.value,
+        # Task entries: (source_tag, repo_name, task_id, version, svc_instance, extracted_repo_dir)
+        task_pool: list[tuple[str, str, str, int, ApplicationService, Path]] = []
+
+        # 1. Load freshly certified Phase 10C external-repo tasks first when available.
+        if certified_data_dir is not None and certified_data_dir.is_dir():
+            ext_svc = ApplicationService(
+                settings=load_settings(
+                    workspace_root=REPO_ROOT,
+                    data_dir=certified_data_dir,
+                    model_mode="live",
+                    runner_mode=isolation_mode.value,
+                )
             )
-        )
-        certified_tasks: list[tuple[str, str, int, Path]] = []
-        for rname in ("shop_api", "taskflow", "textkit"):
-            if len(certified_tasks) >= max_tasks:
-                break
-            rdir, _ = materialize_fixture_repo(REPO_ROOT / "fixtures/repos" / rname, tp / rname)
-            imp = factory_svc.import_repository(str(rdir), isolation_mode=isolation_mode)
-            repo_obj = imp["repository"]
-            assert isinstance(repo_obj, dict)
-            rid = str(repo_obj["id"])
-            run_res = factory_svc.create_factory_run(
-                FactoryRunConfig(repository_id=rid, count=6, seed=seed, replay_runs=1)
-            )
-            tlist = run_res["tasks"]
-            assert isinstance(tlist, list)
-            for item in tlist:
-                if isinstance(item, dict) and item.get("state") == "CERTIFIED":
-                    certified_tasks.append(
-                        (rname, str(item["task_id"]), int(item["version"]), rdir)
+            ext_tasks = ext_svc.list_tasks(state="CERTIFIED", limit=max_tasks)
+            repo_cache: dict[str, tuple[str, Path]] = {}
+            for item in ext_tasks:
+                rid = str(item["repository_id"])
+                if rid not in repo_cache:
+                    r_bundle = ext_svc.get_repository(rid)
+                    r_obj = r_bundle["repository"]
+                    assert isinstance(r_obj, dict)
+                    _, snap_bytes = ext_svc.get_artifact(
+                        str(r_obj["snapshot_artifact_hash"]), scope=AccessScope.OPERATOR
                     )
-                    if len(certified_tasks) >= max_tasks:
-                        break
+                    ext_dir = tp / f"ext_{rid[:8]}"
+                    _extract_tar_gz(snap_bytes, ext_dir)
+                    repo_cache[rid] = (str(r_obj["name"]), ext_dir)
+                rname, rdir = repo_cache[rid]
+                task_pool.append(
+                    (
+                        "phase10c_external_live",
+                        rname,
+                        str(item["task_id"]),
+                        int(str(item["version"])),
+                        ext_svc,
+                        rdir,
+                    )
+                )
+                if len(task_pool) >= max_tasks:
+                    break
+
+        # 2. If fewer than max_tasks were certified in 10C, supplement cleanly from curated certified tasks.
+        if len(task_pool) < max_tasks:
+            factory_svc = ApplicationService(
+                settings=load_settings(
+                    workspace_root=REPO_ROOT,
+                    data_dir=tp / "curated_data",
+                    model_mode="recorded",
+                    runner_mode=isolation_mode.value,
+                )
+            )
+            for rname in ("shop_api", "taskflow", "textkit"):
+                if len(task_pool) >= max_tasks:
+                    break
+                rdir, _ = materialize_fixture_repo(REPO_ROOT / "fixtures/repos" / rname, tp / rname)
+                imp = factory_svc.import_repository(str(rdir), isolation_mode=isolation_mode)
+                repo_obj = imp["repository"]
+                assert isinstance(repo_obj, dict)
+                rid = str(repo_obj["id"])
+                run_res = factory_svc.create_factory_run(
+                    FactoryRunConfig(repository_id=rid, count=6, seed=seed, replay_runs=1)
+                )
+                tlist = run_res["tasks"]
+                assert isinstance(tlist, list)
+                for item in tlist:
+                    if isinstance(item, dict) and item.get("state") == "CERTIFIED":
+                        task_pool.append(
+                            (
+                                "certified_curated_corpus",
+                                rname,
+                                str(item["task_id"]),
+                                int(str(item["version"])),
+                                factory_svc,
+                                rdir,
+                            )
+                        )
+                        if len(task_pool) >= max_tasks:
+                            break
 
         for model_id in models:
             client = ModelClient(
@@ -259,9 +412,9 @@ def run_multi_model_eval(
                 base_url=base_url,
                 api_key_env=api_key_env,
             )
-            for rname, task_id, version, rdir in certified_tasks:
+            for source_tag, rname, task_id, version, task_svc, rdir in task_pool:
                 # Candidate model strictly receives PUBLIC task view only (no holdouts, no references).
-                pub = factory_svc.get_task_version(task_id, version, scope=AccessScope.PUBLIC)
+                pub = task_svc.get_task_version(task_id, version, scope=AccessScope.PUBLIC)
                 contract = TaskContract.model_validate(pub["contract"])
                 statement = str(pub.get("statement") or "")
                 t0 = time.monotonic()
@@ -279,10 +432,17 @@ def run_multi_model_eval(
                     for rel in contract.allowed_paths:
                         fpath = work_dir / rel
                         if fpath.is_file():
-                            allowed_sources[rel] = fpath.read_text(encoding="utf-8")
+                            text = fpath.read_text(encoding="utf-8", errors="replace")
+                            if len(text) > 45000:
+                                text = (
+                                    text[:33000]
+                                    + "\n# ... [middle lines omitted for prompt budget] ...\n"
+                                    + text[-12000:]
+                                )
+                            allowed_sources[rel] = text
 
                     budget = ModelBudget(
-                        max_tokens=max_tokens_per_task, max_cost_usd=2.0, max_calls=2
+                        max_tokens=max_tokens_per_task, max_cost_usd=2.0, max_calls=3
                     )
                     error_msg = ""
                     outcome_category = "infra_error"
@@ -294,6 +454,7 @@ def run_multi_model_eval(
                     response_hash = ""
                     functional_pass = False
                     clean_solve = False
+                    visible_only_pass = False
                     semantic_edit_volume: int | None = None
                     ratio_val: float | None = None
                     composite_score: float | None = None
@@ -325,7 +486,7 @@ def run_multi_model_eval(
                         response_hash = res.provenance.response_hash
                         model_records.append(res.provenance.model_dump(mode="json"))
 
-                        ev = factory_svc.evaluate_candidate(
+                        ev = task_svc.evaluate_candidate(
                             task_id=task_id,
                             task_version=version,
                             candidate_label=model_id,
@@ -346,7 +507,6 @@ def run_multi_model_eval(
 
                         qrep = ev.get("quality_report")
                         if isinstance(qrep, dict):
-                            # Never rank functionally incorrect solutions by cleanliness.
                             comp = qrep.get("composite_score")
                             if functional_pass and isinstance(comp, (int, float)):
                                 composite_score = float(comp)
@@ -390,12 +550,14 @@ def run_multi_model_eval(
                 rows.append(
                     {
                         "model": model_id,
+                        "task_source": source_tag,
                         "repo": rname,
                         "task_id": task_id,
                         "family_id": contract.family_id,
                         "outcome_category": outcome_category,
                         "functional_pass": functional_pass,
                         "clean_solve": clean_solve,
+                        "visible_only_pass": visible_only_pass,
                         "semantic_edit_volume": semantic_edit_volume,
                         "proportionality_index": ratio_val,
                         "quality_score": composite_score,
@@ -432,6 +594,7 @@ def run_multi_model_eval(
             "tasks_evaluated": len(mrows),
             "functional_pass_rate": round(sum(1 for r in mrows if r["functional_pass"]) / n, 4),
             "clean_solve_rate": round(sum(1 for r in mrows if r["clean_solve"]) / n, 4),
+            "visible_only_pass_rate": round(sum(1 for r in mrows if r["visible_only_pass"]) / n, 4),
             "incomplete_attempts": sum(
                 1 for r in mrows if r["outcome_category"] == "incomplete_attempt"
             ),
@@ -450,16 +613,27 @@ def run_multi_model_eval(
             ),
         }
 
+    pass_matrix: dict[str, dict[str, bool]] = {m: {} for m in models}
+    for r in rows:
+        if r["outcome_category"] != "infra_error":
+            pass_matrix[str(r["model"])][str(r["family_id"])] = bool(r["functional_pass"])
+    irt_summary = fit_irt_calibration(pass_matrix)
+
     report: dict[str, object] = {
         "status": "COMPLETED",
         "experiment": stem,
         "models": models,
         "base_url": base_url,
         "isolation_mode": isolation_mode.value,
-        "tasks_evaluated_per_model": len(certified_tasks),
+        "tasks_evaluated_per_model": len(task_pool),
+        "external_live_tasks_count": sum(1 for t in task_pool if t[0] == "phase10c_external_live"),
+        "curated_corpus_tasks_count": sum(
+            1 for t in task_pool if t[0] == "certified_curated_corpus"
+        ),
         "wall_seconds": round(time.monotonic() - started, 2),
-        "peak_rss_kb": int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss),
+        "peak_rss_bytes": int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss),
         "per_model_summary": per_model,
+        "irt_calibration": irt_summary,
         "model_execution_records": model_records,
         "rows": rows,
     }
@@ -494,7 +668,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--models",
         required=True,
-        help="Comma-separated model IDs (1 model for 9a/10c, >=2 models for 9d/10d).",
+        help="Comma-separated model IDs (worker model for 9a/10c; >=2 candidate models for 9d/10d).",
+    )
+    parser.add_argument(
+        "--architect-model",
+        default="",
+        help="Optional stronger reasoning model for architect/auditor roles in 9a/10c.",
     )
     parser.add_argument(
         "--base-url",
@@ -507,13 +686,24 @@ def main(argv: list[str] | None = None) -> int:
         help="External repository provenance manifest JSON (used by --mode 10c).",
     )
     parser.add_argument(
+        "--persist-data-dir",
+        default="",
+        help="Optional persistent ForgeBench data dir for 10c certified tasks (reused by 10d).",
+    )
+    parser.add_argument(
+        "--certified-data-dir",
+        default="",
+        help="Optional existing 10c data dir whose CERTIFIED external tasks 10d evaluates first.",
+    )
+    parser.add_argument(
         "--isolation",
         choices=("docker_vm_isolated", "process_isolated_oracle", "trusted_local_subprocess"),
         default="docker_vm_isolated",
     )
     parser.add_argument("--tasks", type=int, default=15)
-    parser.add_argument("--max-tokens", type=int, default=16000)
+    parser.add_argument("--max-tokens", type=int, default=60000)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--concurrency", type=int, default=1)
     parser.add_argument("--export-dir", default=str(REPO_ROOT / "experiments" / "results"))
     args = parser.parse_args(argv)
 
@@ -524,18 +714,24 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.mode in {"9a", "10c"}:
             manifest = Path(args.repos_manifest) if args.mode == "10c" else None
+            persist = Path(args.persist_data_dir) if args.persist_data_dir else None
             out = run_live_generation(
                 model=models[0],
+                architect_model=args.architect_model.strip() or None,
+                secondary_models=models[1:],
                 base_url=args.base_url,
                 api_key_env=args.api_key_env,
                 isolation_mode=iso,
-                tasks_per_repo=max(1, args.tasks // 3),
+                tasks_per_repo=max(1, args.tasks // max(1, len(_load_repo_specs(manifest)))),
                 seed=args.seed,
+                concurrency=max(1, min(4, args.concurrency)),
                 manifest_path=manifest,
                 export_dir=export_dir,
+                persist_data_dir=persist,
                 stem="phase10c_live_generation" if args.mode == "10c" else "phase9a_live_unseen",
             )
         else:
+            cert_dir = Path(args.certified_data_dir) if args.certified_data_dir else None
             out = run_multi_model_eval(
                 models=models,
                 base_url=args.base_url,
@@ -545,6 +741,7 @@ def main(argv: list[str] | None = None) -> int:
                 max_tokens_per_task=args.max_tokens,
                 seed=args.seed,
                 export_dir=export_dir,
+                certified_data_dir=cert_dir,
                 stem="phase10d_multi_model_eval" if args.mode == "10d" else "phase9d_live_eval",
             )
     except RuntimeError as exc:

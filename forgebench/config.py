@@ -102,11 +102,15 @@ def load_settings(
             safe_details={"policy_path": str(default_policy)},
         )
 
-    raw_runner_mode = (
-        runner_mode
-        or os.environ.get("FORGEBENCH_RUNNER_MODE", IsolationMode.TRUSTED_LOCAL_SUBPROCESS.value)
-    ).strip()
     raw_model_mode = (model_mode or os.environ.get("FORGEBENCH_MODEL_MODE", "recorded")).strip()
+    default_runner_mode = (
+        IsolationMode.DOCKER_VM_ISOLATED.value
+        if raw_model_mode == "live"
+        else IsolationMode.TRUSTED_LOCAL_SUBPROCESS.value
+    )
+    raw_runner_mode = (
+        runner_mode or os.environ.get("FORGEBENCH_RUNNER_MODE", default_runner_mode)
+    ).strip()
     if raw_model_mode not in {"recorded", "live"}:
         raise ForgeBenchError(
             ErrorCode.CONFIG_INVALID,

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ForgeBenchApiClient } from '../api/client';
-import type { GateOutcome, TaskSummary, TaskVersionDetail } from '../api/types';
+import type { GateOutcome, HarborSuiteReport, TaskSummary, TaskVersionDetail } from '../api/types';
 import {
   DataTable,
   DiffViewer,
@@ -126,12 +126,17 @@ export function TaskInspectorScreen({
           <div className="panel">
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between' }}>
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <strong style={{ fontSize: 16 }}>{detail.task.objective}</strong>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                  <strong className="panel-heading">{detail.task.objective}</strong>
                   <StatusLabel status={detail.task.state} />
                 </div>
-                <div className="meta-text mono" style={{ marginTop: 4 }}>
-                  {detail.task.family_id} | v{detail.task.version} | {detail.task.category} | est. {detail.task.difficulty_estimate} | scope: {detail.scope} | assurance: {detail.task.assurance_level}
+                <div className="fb-meta-strip mono">
+                  <span>{detail.task.family_id}</span>
+                  <span>v{detail.task.version}</span>
+                  <span>{detail.task.category}</span>
+                  <span>est. {detail.task.difficulty_estimate}</span>
+                  <span>scope: {detail.scope}</span>
+                  <span>assurance: {detail.task.assurance_level}</span>
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
@@ -371,7 +376,7 @@ export function ArenaScreen({
                 <div className="mono" style={{ marginTop: 6 }}>
                   Before: {round.before_mutation_summary?.killed ?? 0}/{round.before_mutation_summary?.eligible ?? 0} ({round.before_mutation_summary?.mutation_score ?? 'N/A'})
                 </div>
-                <div className="mono" style={{ color: 'var(--status-pass)' }}>
+                <div className="mono" style={{ color: 'var(--fb-navy)', fontWeight: 700, marginTop: 4 }}>
                   After: {round.after_mutation_summary?.killed ?? 0}/{round.after_mutation_summary?.eligible ?? 0} ({round.after_mutation_summary?.mutation_score ?? 'N/A'})
                 </div>
               </div>
@@ -389,15 +394,23 @@ export function ArenaScreen({
 export function LibraryScreen({
   client,
   tasks,
+  harborSuite = null,
   onInspectTask,
 }: {
   client: ForgeBenchApiClient;
   tasks: TaskSummary[];
+  harborSuite?: HarborSuiteReport | null;
   onInspectTask: (taskId: string, version: number) => void;
 }) {
   const [stateFilter, setStateFilter] = useState('ALL');
   const [catFilter, setCatFilter] = useState('ALL');
   const [exportNote, setExportNote] = useState('');
+  const harborPackages = harborSuite?.available && harborSuite.packages ? harborSuite.packages : [];
+  const [selectedHarborId, setSelectedHarborId] = useState('');
+  const [harborTab, setHarborTab] = useState<'instruction' | 'tests' | 'docker' | 'manifests' | 'solution'>('instruction');
+  const [showRejectedHarbor, setShowRejectedHarbor] = useState(false);
+  const activeHarbor =
+    harborPackages.find((pkg) => pkg.task_id === selectedHarborId) || harborPackages[0] || null;
 
   const filtered = tasks.filter((t) => {
     if (stateFilter !== 'ALL' && t.state !== stateFilter) return false;
@@ -488,6 +501,222 @@ export function LibraryScreen({
           ]}
         />
       </div>
+
+      {harborSuite?.available && harborPackages.length > 0 && harborSuite.counts ? (
+        <div className="panel" style={{ marginTop: 16 }}>
+          <div className="section-header" style={{ marginBottom: 10 }}>
+            <div>
+              <strong className="panel-heading">Harbor v0.25 Validated Packages (Recorded Live Run)</strong>
+              <div className="meta-text">
+                {harborSuite.repository} @ {(harborSuite.base_commit || '').slice(0, 7)} · Model {harborSuite.model_name} ·
+                Harbor-validated (Docker nop=0.0, oracle=1.0) is distinct from ForgeBench G01-G12 Certified.
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setShowRejectedHarbor((v) => !v)}
+            >
+              {showRejectedHarbor
+                ? 'Hide rejected proposals'
+                : `Show ${harborSuite.counts.rejected} rejected proposals`}
+            </button>
+          </div>
+
+          <div className="grid-4" style={{ marginBottom: 14 }}>
+            <MetricValue
+              label="Harbor Validated"
+              value={`${harborSuite.counts.validated} / ${harborSuite.counts.proposals}`}
+              sublabel={`${harborSuite.counts.rejected} unsuccessful logged`}
+            />
+            <MetricValue
+              label="Feature Tests (F2P)"
+              value={harborSuite.counts.feature_tests}
+              sublabel="All 0/N on nop, N/N on oracle"
+            />
+            <MetricValue
+              label="AST Structural Mutants"
+              value={`${harborSuite.counts.mutants_killed} / ${harborSuite.counts.mutants_eligible}`}
+              sublabel="Feature-only kill rate (80.0%)"
+            />
+            <MetricValue
+              label="Artifact View Scope"
+              value={harborSuite.scope}
+              sublabel={harborSuite.scope === 'operator' ? 'Solution patches unlocked' : 'Solution patches hidden'}
+            />
+          </div>
+
+          <DataTable
+            caption="Harbor validated task packages"
+            rows={harborPackages}
+            getRowKey={(pkg) => pkg.task_id}
+            columns={[
+              {
+                key: 'id',
+                header: 'Harbor Package',
+                render: (pkg) => (
+                  <button
+                    type="button"
+                    className={`btn btn-sm mono ${activeHarbor?.task_id === pkg.task_id ? 'btn-primary' : ''}`}
+                    onClick={() => setSelectedHarborId(pkg.task_id)}
+                  >
+                    {pkg.task_id}
+                  </button>
+                ),
+              },
+              { key: 'mod', header: 'Target Module', render: (pkg) => <span className="mono">{pkg.target_file}</span> },
+              {
+                key: 'harbor',
+                header: 'Harbor Docker',
+                render: (pkg) => (
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <StatusLabel status={pkg.harbor_status} />
+                    <span className="meta-text mono">
+                      nop {pkg.nop_reward} / oracle {pkg.oracle_reward}
+                    </span>
+                  </div>
+                ),
+              },
+              {
+                key: 'tests',
+                header: 'F2P / Reg',
+                render: (pkg) => (
+                  <span className="mono">
+                    {pkg.fail_to_pass.length} F2P / {pkg.regression_passed_count ?? 0} reg
+                  </span>
+                ),
+              },
+              {
+                key: 'mut',
+                header: 'Mutants',
+                render: (pkg) => (
+                  <span className="mono">
+                    {pkg.mutation_killed ?? 0}/{pkg.mutation_eligible ?? 0}
+                  </span>
+                ),
+              },
+              {
+                key: 'qual',
+                header: 'Quality',
+                render: (pkg) => (
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    {pkg.quality_status ? <StatusLabel status={pkg.quality_status} /> : null}
+                    <span className="mono">{pkg.quality_score ?? 'N/A'}</span>
+                  </div>
+                ),
+              },
+            ]}
+          />
+
+          {activeHarbor ? (
+            <div style={{ marginTop: 14, borderTop: '1.5px solid var(--fb-line)', paddingTop: 14 }}>
+              <div className="section-header" style={{ marginBottom: 8 }}>
+                <div>
+                  <strong>{activeHarbor.title}</strong>
+                  <div className="meta-text mono">
+                    {activeHarbor.task_id} · {activeHarbor.target_file} · {activeHarbor.category} ·{' '}
+                    {activeHarbor.forgebench_certification_status}
+                  </div>
+                </div>
+                <div className="tabs" role="tablist" style={{ marginBottom: 0 }}>
+                  {(
+                    [
+                      ['instruction', 'instruction.md'],
+                      ['tests', 'tests/test_feature.py'],
+                      ['docker', 'task.toml & Dockerfile'],
+                      ['manifests', 'F2P / P2P Manifests'],
+                      ['solution', 'solution/patch.diff'],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={harborTab === key}
+                      className={`btn btn-sm ${harborTab === key ? 'btn-primary' : ''}`}
+                      onClick={() => setHarborTab(key)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {harborTab === 'instruction' ? (
+                <pre className="diff-box mono" style={{ padding: 12, whiteSpace: 'pre-wrap' }}>
+                  {activeHarbor.instruction_md}
+                </pre>
+              ) : null}
+
+              {harborTab === 'tests' ? (
+                <DiffViewer title={`hackathon/tasks/${activeHarbor.task_id}/tests/test_feature.py`} diffText={activeHarbor.test_feature_py} />
+              ) : null}
+
+              {harborTab === 'docker' ? (
+                <div className="grid-2">
+                  <DiffViewer title="task.toml" diffText={activeHarbor.task_toml} />
+                  <DiffViewer title="environment/Dockerfile" diffText={activeHarbor.dockerfile} />
+                </div>
+              ) : null}
+
+              {harborTab === 'manifests' ? (
+                <div className="grid-2">
+                  <DiffViewer
+                    title={`fail_to_pass.json (${activeHarbor.fail_to_pass.length} tests)`}
+                    diffText={JSON.stringify(activeHarbor.fail_to_pass, null, 2)}
+                  />
+                  <DiffViewer
+                    title={`pass_to_pass.json (${activeHarbor.pass_to_pass.length} targets, ${activeHarbor.regression_passed_count ?? 0} passed)`}
+                    diffText={JSON.stringify(activeHarbor.pass_to_pass, null, 2)}
+                  />
+                </div>
+              ) : null}
+
+              {harborTab === 'solution' ? (
+                harborSuite.scope === 'operator' && activeHarbor.solution_patch ? (
+                  <div>
+                    <DiffViewer title="solution/patch.diff (Operator Scope)" diffText={activeHarbor.solution_patch} />
+                    {activeHarbor.mutant_details.length > 0 ? (
+                      <DataTable
+                        caption="Harbor AST structural mutants"
+                        rows={activeHarbor.mutant_details}
+                        getRowKey={(m) => String(m.index)}
+                        columns={[
+                          { key: 'op', header: 'Operator', render: (m) => <span className="mono">{m.operator}</span> },
+                          { key: 'loc', header: 'Location', render: (m) => <span className="mono">{m.path}:{m.line}</span> },
+                          { key: 'st', header: 'Feature-Only Status', render: (m) => <StatusLabel status={m.status} /> },
+                          { key: 'desc', header: 'Mutation', render: (m) => m.description },
+                        ]}
+                      />
+                    ) : null}
+                  </div>
+                ) : (
+                  <div className="meta-text">
+                    Reference solution patches and mutant details are hidden in public scope. Provide an operator token in the Control Plane bar to inspect solution/patch.diff.
+                  </div>
+                )
+              ) : null}
+            </div>
+          ) : null}
+
+          {showRejectedHarbor && harborSuite.rejected_attempts ? (
+            <div style={{ marginTop: 14 }}>
+              <strong>Unsuccessful Harbor Proposals ({harborSuite.rejected_attempts.length})</strong>
+              <DataTable
+                caption="Rejected Harbor proposals"
+                rows={harborSuite.rejected_attempts}
+                getRowKey={(r, i) => `${r.task_id}-${i}`}
+                columns={[
+                  { key: 'id', header: 'Proposal', render: (r) => <span className="mono">{r.task_id}</span> },
+                  { key: 'file', header: 'Target File', render: (r) => <span className="mono">{r.target_file}</span> },
+                  { key: 'st', header: 'Status', render: (r) => <StatusLabel status={r.status} /> },
+                  { key: 'rsn', header: 'Reason', render: (r) => <span className="meta-text">{r.reason}</span> },
+                ]}
+              />
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
