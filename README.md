@@ -1,94 +1,149 @@
 # ForgeBench
 
-Version 1.1 · 2026-12-05 · Implemented local control plane, Docker VM / isolated runner, clean-code evaluator, and verified 11-screen dashboard.
+**Automated repository-to-benchmark task factory that turns any pinned Git commit into Docker-validated Harbor v0.25.0 coding challenges, with AST mutation strength proofing and 32-rule clean-code grading.**
 
-ForgeBench manufactures repository-specific coding challenges, validates their behavioral tests against competing implementations, and evaluates submitted patches for correctness, engineering quality, minimality and reproducibility. It is a task factory first, a benchmark evaluator second. Neither an LLM reviewer nor a line count can certify correctness.
+[![Python 3.12](https://img.shields.io/badge/Python-3.12-003D5C?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
+[![Harbor v0.25.0](https://img.shields.io/badge/Harbor-v0.25.0-FF6600?style=flat-square)](hackathon/submission/README.md)
+[![Docker VM Isolated](https://img.shields.io/badge/Execution-Docker%20VM%20Isolated-003D5C?style=flat-square&logo=docker&logoColor=white)](runner/Dockerfile)
+[![Click Suite 5/5 Validated](https://img.shields.io/badge/pallets%2Fclick-5%2F5%20Harbor--Validated-003D5C?style=flat-square)](hackathon/factory_report.json)
+[![Quality Engine CQ01-CQ32](https://img.shields.io/badge/Clean--Code-CQ01--CQ32-FF6600?style=flat-square)](CODE_QUALITY_STANDARD.md)
 
-## Quickstart
+<p align="center">
+  <img src="hackathon/deck/shots/forge-step5-grade.png" alt="ForgeBench interactive interface showing automated repo inspection, live behavioral test generation, and line-level clean-code grading" width="90%" />
+</p>
 
-Prerequisites: Python 3.11+ (tested on Python 3.12.13), Git, Node.js 20+ (optional for the web dashboard), and Docker/Colima VM for `docker_vm_isolated` mode.
+<p align="center">
+  <em>Interactive ForgeBench walkthrough, Report card grader, and Control plane workbench wired to live Harbor v0.25.0 packages.</em>
+</p>
 
-```sh
-./setup.sh           # add --dev to install pytest, mypy, and playwright for browser E2E
+---
+
+## How ForgeBench Works
+
+Static coding benchmarks leak into training data, accept shortcut solutions when tests are weak, and ignore bloated patches that barely pass. ForgeBench addresses all three in one automated pipeline:
+
+1. **AST Repository Mapping (`forgebench/repository/graph.py`):** Parses a pinned Git commit into a module, symbol, and test graph and selects distinct library subsystems with zero bug-fix shortcuts.
+2. **Three-Role Isolated Generation (`forgebench/factory/harbor_pipeline.py`):** Separates the Feature Architect, Reference Engineer, and independent QA Test Author (zero patch leakage to QA), backed by bounded role-targeted repair inside hardened `RunnerClient` Docker VM sandboxes (`--network=none`, `--read-only`, `--cap-drop=ALL`, UID `65534`).
+3. **Harbor v0.25.0 Container Validation (`forgebench/evaluation/harbor.py`):** Exports standardized 5-part Harbor packages (`task.toml`, `instruction.md`, `environment/Dockerfile`, `solution/`, `tests/`) and validates `nop = 0.0` and `oracle = 1.0` inside Docker.
+4. **Mutation Proofing & Clean-Code Audit (`forgebench/evaluation/mutation.py`, `forgebench/quality/`):** Injects deterministic AST faults to verify test strength and grades passing solutions across 32 static, AST, and token-minimality rules (`CQ01`-`CQ32`).
+
+| Report Card (Line-Level Bloat Detection) | Control Plane (Scoped Harbor & Runner Workbench) |
+|---|---|
+| ![ForgeBench Report Card](hackathon/deck/shots/report-card-model-b.png) | ![ForgeBench Control Plane](hackathon/deck/shots/control-plane-overview.png) |
+
+---
+
+## Quick-Start & Installation
+
+**Prerequisites:** Python `3.11+` (tested on `3.12`), Git, Docker daemon, and Node.js `20+` (for the web dashboard).
+
+```bash
+# 1. Clone the repository
+git clone https://github.com/diyanarula15/ForgeBench.git
+cd ForgeBench
+
+# 2. Create virtualenv and install ForgeBench (add --dev for pytest, mypy, playwright)
+./setup.sh --dev
+
+# 3. Build the hardened unprivileged Docker VM runner image
+docker build -t forgebench-runner:py312 runner/
+
+# 4. Launch the FastAPI control plane (port 8000) and React web UI (port 5173)
 ./start.sh
 ```
 
-- API control plane: `http://127.0.0.1:8000/v1/health`
-- Web dashboard: `http://127.0.0.1:5173`
-- Default model mode is `recorded` (deterministic fixture blueprints; zero API keys required). Set `FORGEBENCH_MODEL_MODE=live`, `FORGEBENCH_MODEL_BASE_URL`, and `FORGEBENCH_MODEL_API_KEY` to call an OpenAI-compatible provider on arbitrary unseen repositories with zero recorded blueprint fallback. Offline replay never invokes a model.
-- Operator endpoints (local filesystem import, reference patches, holdout suites, waivers, operator zip export) require `X-ForgeBench-Operator-Token` matching `FORGEBENCH_OPERATOR_TOKEN`.
+- **Web Dashboard:** `http://127.0.0.1:5173`
+- **API Health Endpoint:** `http://127.0.0.1:8000/v1/health`
+- **Offline Default:** Runs in `recorded` mode with zero API keys required. For live task generation against arbitrary repositories, export `FORGEBENCH_MODEL_BASE_URL` and `FORGEBENCH_MODEL_API_KEY`.
+- **Scope Protection:** Operator endpoints (reference patches, holdout suites, waivers, operator exports) require `X-ForgeBench-Operator-Token` matching `FORGEBENCH_OPERATOR_TOKEN`.
 
-## CLI Workflow
+---
 
-```sh
+## Usage Examples
+
+### 1. Validate a Submitted Harbor v0.25.0 Task Package in Docker
+
+```bash
+# Baseline check (expected reward: 0.0; feature tests fail, upstream regressions pass)
+.venv/bin/harbor run   -p hackathon/submission/tasks/click-group-command-alias-support   -a nop -k 1 -o /tmp/harbor-nop --no-delete -y
+
+# Oracle check (expected reward: 1.0; all feature and upstream regression tests pass)
+.venv/bin/harbor run   -p hackathon/submission/tasks/click-group-command-alias-support   -a oracle -k 1 -o /tmp/harbor-oracle --no-delete -y
+```
+
+### 2. Generate and Audit a Fresh Harbor Task Suite
+
+```bash
+# Pin the starter repository at release 8.5.1
+git clone https://github.com/pallets/click.git /tmp/pallets-click
+git -C /tmp/pallets-click checkout cf19179e8e2fd54c601378cec9e0d21bb12b6fb1
+
+# Run the automated 5-task Harbor factory (uses docker_vm_isolated by default)
+.venv/bin/forge harbor generate   --repo-dir /tmp/pallets-click   --out-dir /tmp/harbor-repro   --count 5   --model gemini-3.1-flash-lite
+
+# Validate a package and run Docker VM AST mutation + CQ01-CQ32 quality audit
+.venv/bin/forge harbor validate   hackathon/submission/tasks/click-group-command-alias-support   --out-dir /tmp/harbor-validate   --repo-dir /tmp/pallets-click
+```
+
+### 3. Run Canonical G01-G12 Factory, Evaluation, and Replay CLI
+
+```bash
 .venv/bin/forge health
-.venv/bin/forge policy inspect
 .venv/bin/forge repo add /path/to/git-repo
 .venv/bin/forge generate --repo REPO_ID --count 6 --seed 42 --policy policies/default.yaml
-.venv/bin/forge task inspect TASK_ID --version 1 --view public
 .venv/bin/forge evaluate TASK_ID --version 1 --patch candidate.diff --label candidate-a
 .venv/bin/forge replay TASK_ID --version 1 --runs 5
-.venv/bin/forge export TASK_ID --version 1 --view public --out public.zip
-.venv/bin/forge quality check --base HEAD~1 --profile first-party
-.venv/bin/forge experiment run experiments/e2_clean_code.yaml
+.venv/bin/forge quality check --profile first-party
 ```
 
-## Live LLM Multi-Agent Pilots (Unseen Repos & Model Comparison)
+### 4. Rebuild the 10-Slide Pitch Deck PDF
 
-When an OpenAI-compatible API key is exported in `FORGEBENCH_MODEL_API_KEY`, run live unseen-repository generation (Phase 9A) or multi-model comparative patch evaluation (Phase 9D) inside Docker VM isolation:
-
-```sh
-# 10C: Live task generation across 3 pinned external public GitHub repos (15 proposals)
-.venv/bin/python experiments/run_live_llm_pilot.py \
-  --mode 10c --models gpt-4o --repos-manifest experiments/external_repos_manifest.json \
-  --tasks 15 --base-url https://api.openai.com/v1 --isolation docker_vm_isolated
-
-# 10D: Comparative 3-model evaluation on 10 certified tasks under identical constraints
-.venv/bin/python experiments/run_live_llm_pilot.py \
-  --mode 10d --models model-a,model-b,model-c --tasks 10 \
-  --base-url https://api.openai.com/v1 --isolation docker_vm_isolated
+```bash
+.venv/bin/python hackathon/deck/capture_ui_shots.py
+.venv/bin/python hackathon/deck/build_deck_pdf.py
 ```
 
-The runner fails closed (exit code 2) if the configured API key environment variable is unset and never synthesizes remote model outputs.
+---
 
-## Verification Commands
+## Measured Results & Key Artifacts
 
-```sh
+Harbor-validated tasks (`HARBOR_VALIDATED`) and full canonical `G01-G12` certified tasks (`CERTIFIED`) are tracked strictly separately:
+
+- **Innodata Track 1 Harbor Suite (`pallets/click@cf19179`, `8.5.1`):** `18` proposals evaluated, `13` auto-rejected, **`5 / 5` Harbor-validated** (`nop = 0.0`, `oracle = 1.0`, `0` regression failures). Final v2 suite has `27` pure fail-to-pass feature tests (`v1`: `26`), kills `17/20` (`85%`) AST structural mutants on feature tests alone (`v1`: `16/20`) and `20/20` (`100%`) with packaged and full-Click regressions (`v1`: `18/20` packaged, `19/20` full), and scores **`5/5 PASS`** (`100.0` mean) on `CQ01`-`CQ32` (`v1`: `4 PASS / 1 REVIEW`, `97.5`).
+- **Canonical `G01-G12` External Validity Suite (Separate):** `3 / 3` independent public MIT GitHub repositories certified (`hukkin/tomli`, `astanin/python-tabulate`, `more-itertools/more-itertools`; all 12/12 gates PASS, `20/20` eligible mutants killed, `15/15` 5x offline Docker replays), plus 40 multi-model Docker VM candidate evaluations.
+
+| Artifact | Path |
+|---|---|
+| Clean Track 1 Submission Bundle | [hackathon/submission/README.md](hackathon/submission/README.md) |
+| Technical Explanation & Compliance Audit | [hackathon/TECHNICAL_EXPLANATION.md](hackathon/TECHNICAL_EXPLANATION.md) |
+| 10-Slide Pitch Deck PDF | [hackathon/ForgeBench_Innodata_Hackathon_Deck.pdf](hackathon/ForgeBench_Innodata_Hackathon_Deck.pdf) |
+| Video Demo Storyboard | [hackathon/VIDEO_DEMO_STORYBOARD.md](hackathon/VIDEO_DEMO_STORYBOARD.md) |
+| Validation Report & CSV | [hackathon/factory_report.json](hackathon/factory_report.json), [hackathon/validation_summary.csv](hackathon/validation_summary.csv) |
+| Archived v1 & Rejected Proposal Audit Trail | [hackathon/audit_evidence/v1_vs_v2_manifest.json](hackathon/audit_evidence/v1_vs_v2_manifest.json) |
+| Architecture Memory Graph | [architecture_memory_graph.md](architecture_memory_graph.md) |
+| Canonical External Validity Report | [experiments/results/PHASE10_EXTERNAL_VALIDITY_REPORT.md](experiments/results/PHASE10_EXTERNAL_VALIDITY_REPORT.md) |
+| Core Specifications | [PRODUCT_REQUIREMENTS.md](PRODUCT_REQUIREMENTS.md), [TECHNICAL_REQUIREMENTS.md](TECHNICAL_REQUIREMENTS.md), [CODE_QUALITY_STANDARD.md](CODE_QUALITY_STANDARD.md), [BENCHMARK_SPECIFICATION.md](BENCHMARK_SPECIFICATION.md) |
+
+---
+
+## Contributing & License
+
+### Contributing
+
+Contributions that preserve strict isolation boundaries, behavioral test quality, and frozen policy integrity are welcome. Before opening a pull request, run the full local verification suite:
+
+```bash
 .venv/bin/ruff check .
 .venv/bin/ruff format --check .
 .venv/bin/mypy forgebench runner
 .venv/bin/bandit -q -r forgebench runner -ll
 .venv/bin/forge quality check --profile first-party
-.venv/bin/pytest -q tests/unit tests/integration tests/security tests/e2e
-(cd frontend && npm run lint && npm run typecheck && npm run test && npm run build)
+.venv/bin/pytest -q tests/unit tests/security
+(cd frontend && npm run lint && npm run typecheck && npm run test)
 ```
 
-## Benchmark Results and Hardening Audit
+Please follow [CODE_QUALITY_STANDARD.md](CODE_QUALITY_STANDARD.md) when submitting code or policy updates. Any change to a frozen benchmark task package must create a new version while archiving prior versions and hashes.
 
-- Pilot E1-E5 outputs, CSV/JSONL exports, verified public bundle sample, and CLI transcript: [experiments/results/REPORT.md](experiments/results/REPORT.md).
-- Real-world validation and hardening audit (Phase 9A-9H: 3 unseen repositories + live HTTP/dynamic Arena, 8/8 real Docker VM sandbox isolation tests, 64-patch blind clean-code holdout, independent two-arm fairness audit, real headless Chromium browser E2E across all 11 screens, and 10-point architecture audit): [experiments/results/PHASE9_AUDIT_REPORT.md](experiments/results/PHASE9_AUDIT_REPORT.md).
-- External validity and live yield recovery report (Phase 10A-10G + v2 + yield recovery: 264 completed remote calls across real Google AI Studio models, 3 pinned public MIT repos `tomli`/`python-tabulate`/`more-itertools`, historical 0/15 v1 and 0/9 v2 preserved alongside 3/3 repos certified in yield recovery with all 12/12 G01-G12 gates PASS and 15/15 offline 5x Docker replays, 4-model x 10-task = 40 Docker VM candidate evaluations, fresh 30-patch external quality holdout, and measured operational benchmarks): [experiments/results/PHASE10_EXTERNAL_VALIDITY_REPORT.md](experiments/results/PHASE10_EXTERNAL_VALIDITY_REPORT.md) and [experiments/external_repos_manifest.json](experiments/external_repos_manifest.json).
-- Harbor v0.25.0 automated task factory suite on `pallets/click@cf19179` (`18` proposals, `5` Harbor-validated packages with `nop=0.0` / `oracle=1.0`, `13` rejected proposals; final v2: `27` feature tests, `17/20` feature-only and `20/20` packaged-regression & full-Click AST mutants killed, `5/5` CQ01-CQ32 PASS mean `100.0`; archived v1 baseline: `26` feature tests, `16/20` feature-only / `18/20` packaged / `19/20` full, `4 PASS / 1 REVIEW`; tracked separately from full G01-G12 ForgeBench certification): [hackathon/submission/README.md](hackathon/submission/README.md), [hackathon/TECHNICAL_EXPLANATION.md](hackathon/TECHNICAL_EXPLANATION.md), [hackathon/factory_report.json](hackathon/factory_report.json), and `forge harbor generate` / `forge harbor validate`.
+### License
 
-## Specification Document Set
-
-| Document | Purpose |
-|---|---|
-| [PRODUCT_REQUIREMENTS.md](PRODUCT_REQUIREMENTS.md) | Scope, users, deliverables, features and acceptance criteria |
-| [TECHNICAL_REQUIREMENTS.md](TECHNICAL_REQUIREMENTS.md) | Architecture, storage, interfaces, sandbox and contracts |
-| [TASK_FACTORY_AND_VALIDATION.md](TASK_FACTORY_AND_VALIDATION.md) | Generation, independent implementations, test verification and publication |
-| [CODE_QUALITY_STANDARD.md](CODE_QUALITY_STANDARD.md) | Clean-code policy, anti-pattern catalogue and decision rules |
-| [BENCHMARK_SPECIFICATION.md](BENCHMARK_SPECIFICATION.md) | Minimality, quality scoring, calibration, experiments and reporting |
-| [APP_FLOW.md](APP_FLOW.md) | User workflows, task lifecycle and evaluation flow |
-| [DESIGN_PLAN.md](DESIGN_PLAN.md) | UI hierarchy, interaction and visual system |
-| [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) | Ordered phases, ownership, exit criteria and implementation prompts |
-| [TESTING_GUIDE.md](TESTING_GUIDE.md) | Test matrix, fixtures, attack simulations and acceptance checks |
-| [RESEARCH_AND_REFERENCES.md](RESEARCH_AND_REFERENCES.md) | Public sources, rationale and evidence limitations |
-| [AGENTS.md](AGENTS.md) | Mandatory instructions for coding agents developing ForgeBench |
-| [quality_policy.yaml](quality_policy.yaml) | Authoritative default policy (mirrored in `policies/default.yaml` and verified identical in tests) |
-
-## Architecture and Isolation Notes
-
-- **Control plane & CLI:** Python/FastAPI modular monolith (`forgebench/`), SQLite WAL with foreign keys, persistent job queue/event stream, and SHA-256 content-addressed artifacts. CLI and HTTP API share `ApplicationService`.
-- **Execution boundary:** `runner/` supports `trusted_local_subprocess` (`lower_assurance_trusted_local`), `process_isolated_oracle` (`higher_assurance_external_oracle`, keeping hidden oracles outside candidate workspaces), and `docker_vm_isolated` (`docker_vm_sandboxed` using `runner/Dockerfile` -> `forgebench-runner:py312`, `--network=none`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, unprivileged UID 65534, PID/memory/log caps, and forced container cleanup on timeout).
-- **Policy & calibration limits:** Numeric ratios (`1.5x` advisory, `2.0x` review), weights, and mutation targets are frozen per task as initial engineering defaults, not universal scientific cutoffs. Certification means collected checks passed a versioned policy, not formal proof of defect absence.
+Developed by Team **PunjabiAgye oye** (Team Leader: **Diya Narula**) for the Innodata AI Hackathon, Track 1. Target starter repository [`pallets/click`](https://github.com/pallets/click) is licensed under the `BSD-3-Clause` license; generated task packages record full repository provenance and licensing in each package's `task.toml`.
