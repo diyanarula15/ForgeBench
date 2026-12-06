@@ -8,6 +8,7 @@ import os
 import resource
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -355,6 +356,22 @@ class RestrictedRunner:
                 dest.write_text(content, encoding="utf-8")
 
             if request.isolation_mode == IsolationMode.DOCKER_VM_ISOLATED:
+                # Ensure unprivileged container UID 65534 can traverse /work:ro and write /reports/junit.xml on Linux;
+                # parent stage_root remains 0o700 owned by the host runner user and is deleted in finally.
+                for root_path, _dir_names, file_names in os.walk(work_dir):
+                    dmode = Path(root_path).stat().st_mode
+                    os.chmod(
+                        root_path,
+                        dmode | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH,
+                    )
+                    for fname in file_names:
+                        fpath = Path(root_path) / fname
+                        fmode = fpath.stat().st_mode
+                        os.chmod(fpath, fmode | stat.S_IROTH | stat.S_IRGRP)
+                os.chmod(
+                    report_dir,
+                    stat.S_IRWXU | stat.S_IRWXG | stat.S_IRWXO | stat.S_ISVTX,
+                )
                 return self._execute_in_docker(execution_id, request, work_dir, report_dir)
             return self._execute_in_subprocess(execution_id, request, work_dir, report_dir)
         finally:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -361,7 +362,7 @@ def test_safe_default_sandbox_https_docker_enforcement_and_stale_run_recovery(
         RestrictedRunner().execute(
             ExecutionRequest(
                 snapshot_dir=tmp_path,
-                test_argv=[str(REPO_ROOT / ".venv/bin/python"), "-m", "pytest"],
+                test_argv=[sys.executable, "-m", "pytest"],
                 isolation_mode=IsolationMode.PROCESS_ISOLATED_ORACLE,
             )
         )
@@ -741,7 +742,7 @@ def test_mutation_attribution_differential_counterexample_and_execution_backed_g
         python_version="3.12",
         platform="test",
         lock_hash="h",
-        test_argv=[str(REPO_ROOT / ".venv/bin/python"), "-m", "pytest"],
+        test_argv=[sys.executable, "-m", "pytest"],
         isolation_mode=IsolationMode.TRUSTED_LOCAL_SUBPROCESS,
         assurance_label="lower_assurance_trusted_local",
         limits={},
@@ -861,7 +862,7 @@ def test_irt_calibration_and_renamed_repo_memorization_control(tmp_path: Path) -
         not in (renamed_dir / "pkg" / "mathops.py").read_text(encoding="utf-8").split("fb_ctrl_")[0]
     )
     proc = subprocess.run(
-        [str(REPO_ROOT / ".venv/bin/python"), "-m", "pytest", "-q"],
+        [sys.executable, "-m", "pytest", "-q"],
         cwd=str(renamed_dir),
         capture_output=True,
         text=True,
@@ -973,7 +974,7 @@ def test_differential_probe_never_marks_real_object_input_bug_as_equivalent(
         python_version="3.12",
         platform="test",
         lock_hash="h",
-        test_argv=[str(REPO_ROOT / ".venv/bin/python"), "-m", "pytest"],
+        test_argv=[sys.executable, "-m", "pytest"],
         isolation_mode=IsolationMode.TRUSTED_LOCAL_SUBPROCESS,
         assurance_label="lower_assurance_trusted_local",
         limits={},
@@ -1031,7 +1032,7 @@ def test_runner_timeout_handles_macos_killpg_permission_error(
     report = RestrictedRunner().execute(
         ExecutionRequest(
             snapshot_dir=snap,
-            test_argv=[str(REPO_ROOT / ".venv/bin/python"), "-m", "pytest", "test_slow.py"],
+            test_argv=[sys.executable, "-m", "pytest", "test_slow.py"],
             isolation_mode=IsolationMode.TRUSTED_LOCAL_SUBPROCESS,
             limits=ResourceLimits(timeout_seconds=1),
         )

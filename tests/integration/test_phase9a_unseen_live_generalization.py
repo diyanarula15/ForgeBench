@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -23,6 +24,18 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 UNSEEN_ROOT = REPO_ROOT / "experiments" / "unseen_repos"
 
 
+def _docker_runner_ready() -> bool:
+    if not check_docker_daemon():
+        return False
+    probe = subprocess.run(
+        ["docker", "image", "inspect", "forgebench-runner:py312"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return probe.returncode == 0
+
+
 def test_phase9a_three_unseen_repos_ingest_and_discover_15_opportunities_without_catalogs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -36,7 +49,7 @@ def test_phase9a_three_unseen_repos_ingest_and_discover_15_opportunities_without
 
     iso_mode = (
         IsolationMode.DOCKER_VM_ISOLATED
-        if check_docker_daemon()
+        if _docker_runner_ready()
         else IsolationMode.TRUSTED_LOCAL_SUBPROCESS
     )
     settings = load_settings(
@@ -59,7 +72,7 @@ def test_phase9a_three_unseen_repos_ingest_and_discover_15_opportunities_without
         assert repo_dict["import_status"] == "READY"
         assert repo_dict["commit_sha"] == commit_sha
         assert env_dict["baseline_passed"] is True
-        if check_docker_daemon():
+        if _docker_runner_ready():
             assert env_dict["isolation_mode"] == IsolationMode.DOCKER_VM_ISOLATED.value
 
         graph = svc.get_repository_graph(str(repo_dict["id"]))
@@ -139,7 +152,7 @@ def test_phase9a_live_http_pipeline_dynamic_arena_and_clean_vs_bloated_on_unseen
 
         iso_mode = (
             IsolationMode.DOCKER_VM_ISOLATED
-            if check_docker_daemon()
+            if _docker_runner_ready()
             else IsolationMode.TRUSTED_LOCAL_SUBPROCESS
         )
         settings = load_settings(

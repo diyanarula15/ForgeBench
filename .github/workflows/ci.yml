@@ -29,6 +29,8 @@ jobs:
         run: bandit -q -r forgebench runner -ll
       - name: First-party prose policy check
         run: forge quality check --profile first-party
+      - name: Build isolated Docker runner image
+        run: docker build -t forgebench-runner:py312 runner/
       - name: Pytest suites
         run: |
           pytest -q tests/unit
